@@ -68,8 +68,10 @@ const pages = async <T>(read: (cursor: number) => Promise<{ rows: T[]; next: num
   return all;
 };
 
-export const readMachines = async (call: CallTool, since: number): Promise<MachineThreads> => {
-  const { links } = await call<{ links: { environmentId: string; label: string; status: string }[] }>("t3_environment_links", {});
+export const readMachines = async (call: CallTool, since: number, only: string | null = null): Promise<MachineThreads> => {
+  const { links: all } = await call<{ links: { environmentId: string; label: string; status: string }[] }>("t3_environment_links", {});
+  const links = only ? all.filter((link) => link.environmentId === only) : all;
+  if (only && !links.length) return { threads: [], projects: [], problems: ["that machine isn't linked anymore"] };
   const found = await Promise.all(links.map(async ({ environmentId, label, status }): Promise<MachineThreads> => {
     if (status !== "reachable") return { threads: [], projects: [], problems: [`${label} ${status === "expired" ? "needs its link renewed in T3 Code" : "isn't answering"}`] };
     try {
@@ -112,15 +114,15 @@ export class Machines {
     this.file = join(dataDir, "t3-read-token");
   }
 
-  async read(since: number): Promise<MachineThreads> {
+  async read(since: number, only: string | null = null): Promise<MachineThreads> {
     try {
       if (!(await this.control.links()).length) return { threads: [], projects: [], problems: [] };
       try {
-        return await this.session((call) => readMachines(call, since));
+        return await this.session((call) => readMachines(call, since, only));
       } catch (error) {
         if (!(error instanceof SignInRefused)) throw error;
         rmSync(this.file, { force: true });
-        return await this.session((call) => readMachines(call, since));
+        return await this.session((call) => readMachines(call, since, only));
       }
     } catch (error) {
       return { threads: [], projects: [], problems: [`linked machines: ${errorText(error).slice(0, 200)}`] };

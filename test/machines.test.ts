@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type CommandDeps, runCommand } from "../src/commands.ts";
+import { machineMenu } from "../src/discord/slash.ts";
 import { type CallTool, type ListedThread, Machines, readMachines } from "../src/t3/machines.ts";
 import { everywhere } from "../src/threads.ts";
 import { tempDir, thread } from "./helpers.ts";
@@ -34,6 +35,25 @@ test("threads on linked machines are listed with ours, and missing machines are 
   const text = everywhere([thread({ threadId: "mine", projectId: "p", title: "Local job", state: "working", updatedAt: new Date(now).toISOString() })], [{ id: "p", title: "home", root: "/" }], linked);
   assert.match(text, /\*\*needs you\*\* \(1\)\n- Asks · site · on Studio/);
   assert.match(text, /\*\*working\*\* \(2\)[\s\S]*Local job · home · (?!on)[\s\S]*not included[\s\S]*Attic isn't answering[\s\S]*Old needs its link renewed[\s\S]*Odd: too old/);
+});
+
+test("one machine can be read without asking the others", async () => {
+  asked.length = 0;
+  const one = await readMachines(call, now - 86_400_000, "e1");
+  assert.deepEqual([one.threads.length, one.problems], [2, []]);
+  assert.ok(!asked.some((entry) => entry.includes("e4")));
+  assert.match((await readMachines(call, 0, "e2")).problems[0]!, /Attic isn't answering/);
+  assert.match((await readMachines(call, 0, "gone")).problems[0]!, /isn't linked anymore/);
+});
+
+test("the machine menu tells same names apart, marks the pick and fits discord's limit", () => {
+  const twins = [{ environmentId: "aaaaaaaa-1", label: "twin" }, { environmentId: "bbbbbbbb-2", label: "twin" }, { environmentId: "c", label: "x".repeat(200) }];
+  const options = machineMenu(twins, "bbbbbbbb-2").toJSON().components[0]!.options;
+  assert.deepEqual(options.map((option) => option.value), ["all", "here", "aaaaaaaa-1", "bbbbbbbb-2", "c"]);
+  assert.deepEqual(options.slice(2, 4).map((option) => option.description), ["id aaaaaaaa", "id bbbbbbbb"]);
+  assert.deepEqual(options.filter((option) => option.default).map((option) => option.value), ["bbbbbbbb-2"]);
+  assert.ok(options.every((option) => option.label.length <= 100));
+  assert.equal(machineMenu(Array.from({ length: 40 }, (_, index) => ({ environmentId: `e${index}`, label: `m${index}` }))).toJSON().components[0]!.options.length, 25);
 });
 
 test("linked threads don't disappear behind many of our own", () => {

@@ -16,7 +16,7 @@ import { config, repoRoot } from "./config.ts";
 import { type Person, Store, type Talk } from "./db.ts";
 import { Gateway } from "./discord/gateway.ts";
 import type { PersonArrival } from "./discord/intake.ts";
-import { registerSlash } from "./discord/slash.ts";
+import { allMachines, registerSlash, thisMachine } from "./discord/slash.ts";
 import { activity, isPublicProject } from "./github.ts";
 import { errorText, log } from "./lib/log.ts";
 import { oneLine, untrusted } from "./lib/text.ts";
@@ -76,10 +76,13 @@ const usageText = async (): Promise<string> => {
 
 const twoWeeks = 14 * 86_400_000;
 const machines = new Machines(control, config.dataDir);
-const overview = async (): Promise<string> => {
+const overview = async (machine: string): Promise<string> => {
   const since = Date.now() - twoWeeks;
+  const view = { hide: brain.threadId };
+  if (machine === thisMachine) return threadOverview(reader.threads(since), reader.projects(), view);
+  if (machine !== allMachines) return everywhere([], [], await machines.read(since, machine), view);
   const linked = await machines.read(since);
-  return everywhere(reader.threads(since), reader.projects(), linked, { hide: brain.threadId });
+  return everywhere(reader.threads(since), reader.projects(), linked, view);
 };
 
 const gateway = new Gateway({
@@ -211,6 +214,7 @@ await registerSlash({
   ownerId: config.ownerId,
   log,
   threads: overview,
+  machines: () => control.links(),
   activity: () => activity(reader.projects(), 3),
   usage: usageText,
   watchers: (stop) => {
