@@ -2,6 +2,23 @@
 
 A personal assistant that lives in your Discord server and works through [T3 Code](https://t3.codes). You chat with it like a friend. It knows what your coding agents are up to, does small jobs itself, and starts a T3 Code thread for the big ones.
 
+## Set it up
+
+Open a thread in T3 Code, or any other coding agent on the computer the bot should run on, and paste this:
+
+```
+Set up this Discord assistant with me, step by step. Read this guide first and follow it: https://github.com/Cattn/assistant/blob/main/docs/agent-setup.md
+```
+
+It checks what's installed, takes you through the Discord part, and suggests settings based on how you use T3 Code. A T3 Code thread works best, because it can ask for the bot's token in a private input. You can also [do it by hand](#setup-by-hand).
+
+> **Warning:** The assistant has full access to your computer. It can read, change and delete anything you can, and run any command, without asking first. It does what your Discord account says, so anyone who gets into your Discord account gets into your computer. Turn on 2FA, and keep the bot's token secret.
+
+- It's only been tested on Windows. [What to expect on macOS and Linux](docs/compatibility.md#other-systems)
+- A T3 Code update can break it. [Which version it was tested with](docs/compatibility.md#t3-code-versions)
+
+## What it's like
+
 > **you**: the signup page is broken on phones, can you get that fixed
 >
 > **assistant**: on it, started `Fix signup on phones`. i'll tell you when it's done
@@ -14,12 +31,19 @@ A personal assistant that lives in your Discord server and works through [T3 Cod
 >
 > **assistant**: merged. i'll ping you at 9
 
-## Before you start
+## Make it yours
 
-> **Warning:** The assistant has full access to your computer. It can read, change and delete anything you can, and run any command, without asking first. It does what your Discord account says, so anyone who gets into your Discord account gets into your computer. Turn on 2FA, and keep the bot's token secret.
+Your own rules go in `OWNER.md` in the assistant's folder, `~/assistant-home`: how it should talk, what it should always or never do. Write them yourself, or just tell the assistant. Updates never touch that file. After changing it by hand, run `/fresh` so the assistant reads it.
 
-- It's only been tested on Windows. [What to expect on macOS and Linux](docs/compatibility.md#other-systems)
-- A T3 Code update can break it. [Which version it was tested with](docs/compatibility.md#t3-code-versions)
+Everything else is in `.env`, see [Settings](docs/settings.md).
+
+## Docs
+
+- [Using it](docs/using-it.md): channels, commands, other people, watchers, limits
+- [Settings](docs/settings.md): every setting, models, usage, upload
+- [Compatibility](docs/compatibility.md): T3 Code versions, macOS and Linux
+- [Setup guide for agents](docs/agent-setup.md)
+- [AGENTS.md](AGENTS.md): how the code is laid out, and the rules that keep it safe
 
 ## How it works
 
@@ -74,17 +98,7 @@ It waits without using any of your Claude usage, and wakes up when you write, a 
 
 There's more in [Using it](docs/using-it.md): commands, reminders, other people, and what it does when it was offline.
 
-## Setup
-
-**The easy way: let your agent do it with you.** Open a thread in T3 Code, or any other coding agent on the computer the bot should run on, and paste this:
-
-```
-Set up this Discord assistant with me, step by step. Read this guide first and follow it: https://github.com/Cattn/assistant/blob/main/docs/agent-setup.md
-```
-
-It checks what's installed, takes you through the Discord part, and suggests settings based on how you use T3 Code. A T3 Code thread works best, because it can ask for the bot's token in a private input.
-
-**By hand:**
+## Setup by hand
 
 1. Install [Node.js](https://nodejs.org) 24 or newer, [Git](https://git-scm.com), the [T3 Code](https://t3.codes/download) desktop app and [Claude Code](https://claude.com/product/claude-code). Sign in with `claude auth login`, open T3 Code once and check that a Claude thread works. For your PRs and commits, also install the [GitHub CLI](https://cli.github.com) and run `gh auth login`.
 2. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Under **Bot**, turn on **Message Content Intent** and save. Then press **Reset Token** and copy the token.
@@ -97,22 +111,10 @@ It checks what's installed, takes you through the Discord part, and suggests set
 
 `npm run setup:suggest` prints settings that fit how you use T3 Code. It only reads counts and settings.
 
-## Make it yours
-
-Your own rules go in `OWNER.md` in the assistant's folder, `~/assistant-home`: how it should talk, what it should always or never do. Write them yourself, or just tell the assistant. Updates never touch that file. After changing it by hand, run `/fresh` so the assistant reads it.
-
-Everything else is in `.env`, see [Settings](docs/settings.md).
-
 ## Updating
 
 Run `git pull`, `npm install` and `npm run service:restart`. If something goes wrong, look in `data/assistant.log`.
 
-## More
+## License
 
-- [Using it](docs/using-it.md): channels, commands, other people, watchers, limits
-- [Settings](docs/settings.md): every setting, models, usage, upload
-- [Compatibility](docs/compatibility.md): T3 Code versions, macOS and Linux
-- [Setup guide for agents](docs/agent-setup.md)
-- [AGENTS.md](AGENTS.md): how the code is laid out, and the rules that keep it safe
-
-[MIT license](LICENSE)
+[MIT](LICENSE)
