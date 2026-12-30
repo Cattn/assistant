@@ -23,6 +23,13 @@ export interface ThreadInfo {
   prs: { url: string; state: string }[];
 }
 
+export interface Answer {
+  id: string;
+  text: string;
+  heard: string[];
+  early: boolean;
+}
+
 export interface ThreadGroup {
   id: string;
   name: string;
@@ -152,13 +159,23 @@ const toThread = (row: ThreadRow): ThreadInfo => ({
   prs: (JSON.parse(row.prs ?? "[]") as { url?: string; state?: string }[]).flatMap((pr) => (pr.url ? [{ url: pr.url, state: pr.state ?? "unknown" }] : [])),
 });
 
+interface ItemPayload {
+  messageId?: string;
+  text?: string;
+  phase?: string;
+  inputIntent?: string;
+  nativeItemRef?: { driver?: string } | null;
+}
+
+const steers = new Set(["steer", "promoted_queued_to_steer"]);
+
 const neededColumns: Record<string, string[]> = {
   projection_projects: ["project_id", "title", "workspace_root", "deleted_at", "archived_at"],
   orchestration_v2_projection_threads: ["thread_id", "project_id", "title", "runtime_mode", "created_at", "updated_at", "deleted_at", "archived_at", "payload_json"],
   orchestration_v2_projection_runs: ["run_id", "thread_id", "ordinal", "status", "requested_at", "payload_json"],
   orchestration_v2_projection_runtime_requests: ["thread_id", "status"],
   orchestration_v2_projection_messages: ["message_id", "thread_id", "run_id", "role", "streaming", "created_at", "updated_at", "payload_json"],
-  orchestration_v2_projection_turn_items: ["thread_id", "run_id", "type", "updated_at", "payload_json"],
+  orchestration_v2_projection_turn_items: ["thread_id", "run_id", "ordinal", "type", "status", "updated_at", "payload_json"],
   orchestration_v2_projection_subagents: ["thread_id", "run_id", "child_thread_id", "status", "updated_at"],
 };
 
@@ -330,6 +347,32 @@ export class T3Reader {
         FROM orchestration_v2_projection_runs r JOIN orchestration_v2_projection_runs n ON n.thread_id = r.thread_id AND n.ordinal > r.ordinal
         WHERE r.run_id = ? AND n.status <> 'cancelled' ORDER BY n.ordinal LIMIT 1`).get(runId);
       return row ? { runId: String(row.run_id), continues: row.continued === runId } : null;
+    });
+  }
+
+  messageOf(runId: string): string | null {
+    return this.read((db) => (db.prepare("SELECT json_extract(payload_json, '$.userMessageId') AS id FROM orchestration_v2_projection_runs WHERE run_id = ?").get(runId)?.id as string | undefined) ?? null);
+  }
+
+  answers(runId: string): Answer[] {
+    return this.read((db) => {
+      const items = db.prepare(`SELECT type, status, CASE WHEN type IN ('user_message', 'assistant_message') THEN payload_json END AS payload
+        FROM orchestration_v2_projection_turn_items WHERE run_id = ? ORDER BY ordinal`).all(runId)
+        .map((row) => ({ type: row.type, status: row.status, ...(JSON.parse(String(row.payload ?? "{}")) as ItemPayload) }));
+      const answers: Answer[] = [];
+      let heard: string[] = [];
+      items.forEach((item, index) => {
+        if (item.type === "user_message" && item.messageId) heard.push(item.messageId);
+        const next = items[index + 1];
+        const stopped = item.type === "assistant_message" && item.status === "completed" && item.phase === "final_answer" && item.nativeItemRef?.driver === "claudeAgent";
+        if (!stopped || !item.messageId || next?.type !== "user_message" || !steers.has(next.inputIntent ?? "")) return;
+        answers.push({ id: item.messageId, text: item.text ?? "", heard, early: true });
+        heard = [];
+      });
+      const last = db.prepare(`SELECT message_id, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages
+        WHERE run_id = ? AND role = 'assistant' AND streaming = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(runId);
+      if (last && !answers.some((answer) => answer.id === last.message_id)) answers.push({ id: String(last.message_id), text: String(last.text ?? ""), heard, early: false });
+      return answers;
     });
   }
 

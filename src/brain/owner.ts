@@ -7,6 +7,7 @@ import { extractMedia, isSilent, placeFiles } from "../lib/text.ts";
 import { clock } from "../lib/time.ts";
 import type { SendReceipt, T3Control } from "../t3/control.ts";
 import { isBusy, type T3Reader, type ThreadInfo } from "../t3/reader.ts";
+import { Answers, type DueAnswer } from "./answers.ts";
 import type { Pick as ModelPick } from "./model.ts";
 import { BrainTitles, titleFor } from "./titles.ts";
 import { Watchdog } from "./watchdog.ts";
@@ -63,7 +64,7 @@ export interface OwnerBrainDeps {
   config: Pick<Config, "homeDir" | "brain">;
   store: Store;
   chat: Chat;
-  reader: Pick<T3Reader, "projects" | "thread" | "activeRun" | "runForMessage" | "whereSentRunWent" | "runStatus" | "finalText" | "usageLimit" | "runAfter" | "activity" | "groupOf">;
+  reader: Pick<T3Reader, "projects" | "thread" | "activeRun" | "runForMessage" | "whereSentRunWent" | "runStatus" | "answers" | "messageOf" | "usageLimit" | "runAfter" | "activity" | "groupOf">;
   control: Pick<T3Control, "send" | "sendFresh" | "start" | "addProject" | "steer" | "setModel" | "setFullAccess" | "keepOpen" | "interrupt" | "forceStop" | "rename" | "renameGroup">;
   pickModel: (current: ModelPick["use"]) => Promise<ModelPick>;
   bootstrap: () => string;
@@ -80,6 +81,7 @@ export class OwnerBrain {
   private readonly deps: OwnerBrainDeps;
   private readonly watchdog: Watchdog;
   private readonly titles: BrainTitles;
+  private readonly answers: Answers;
   private flushing = false;
   private retryAt = 0;
   private failures = 0;
@@ -93,6 +95,7 @@ export class OwnerBrain {
     this.deps = deps;
     const { store, reader, control, config, log } = deps;
     this.watchdog = new Watchdog({ store, reader, control, log, limitMs: config.brain.stuckMinutes * 60_000 });
+    this.answers = new Answers({ store, reader });
     this.titles = new BrainTitles({ store, reader, control, log });
   }
 
@@ -186,6 +189,7 @@ export class OwnerBrain {
     if (next?.continues) {
       this.stillRetrying(entry.runId, next.runId);
       this.deps.store.addTurn({ run_id: next.runId, thread_id: entry.threadId, target: entry.target, reply_to: entry.replyTo });
+      this.answers.sent(next.runId, next.runId, entry.replyTo);
       this.deps.log("Usage is back, following the turn T3 resumed");
     } else this.deps.log("Stopped waiting for usage, sending what's queued");
   }
@@ -219,6 +223,7 @@ export class OwnerBrain {
         }
         this.stillRetrying(entry.sent, run);
         this.deps.store.addTurn({ run_id: run, thread_id: entry.threadId, target: entry.target, reply_to: entry.replyTo });
+        this.answers.sent(run, entry.sent, entry.replyTo);
         this.deps.log("A message missed the turn it was meant to join, following it to its own turn");
         return false;
       }
@@ -230,11 +235,13 @@ export class OwnerBrain {
 
   private async settleTurns(now: number): Promise<void> {
     this.followSteered(now);
+    this.answers.prune();
     const turns = this.deps.store.turns();
     let typed = false;
     for (const turn of turns) {
       const status = this.deps.reader.runStatus(turn.run_id);
       if (isBusy(status)) {
+        if (this.answers.steered(turn.run_id)) await this.postEarly(turn);
         const health = status === "queued" ? "fine" : await this.watchdog.check(turn, now);
         if (health === "unstoppable") await this.tell(turn, "a turn of mine is stuck and t3 won't stop it, so i can't answer until it's gone. force stop the Assistant thread in t3");
         if (health !== "fine") continue;
@@ -251,6 +258,8 @@ export class OwnerBrain {
   }
 
   private async finish(turn: Turn, status: string | null): Promise<void> {
+    await this.postEarly(turn);
+    const { last } = this.answers.due(turn);
     this.deps.store.endTurn(turn.run_id);
     const cut = this.watchdog.ended(turn.run_id) && status !== "completed";
     const limit = status === "failed" ? this.deps.reader.usageLimit(turn.run_id) : null;
@@ -258,7 +267,7 @@ export class OwnerBrain {
     if (status === "completed") this.deps.store.set("brain.limitTold", null);
     if (cut) await this.recover(turn);
     else if (turn.target !== "none") {
-      if (status === "completed") await this.postFinal(turn, turn.target);
+      if (status === "completed" && last) await this.post(turn.target, last);
       else if (status === "failed") await this.tell(turn, failedNote[turn.target === "public" ? "public" : "hidden"]);
     }
     await this.deps.afterTurn().catch((error) => this.deps.log(`After-turn work failed: ${errorText(error)}`));
@@ -296,17 +305,24 @@ export class OwnerBrain {
     await this.deps.chat.send(channel, { text, replyTo: turn.reply_to }).catch((error) => this.deps.log(`Couldn't post about a turn that went wrong: ${errorText(error)}`));
   }
 
-  private async postFinal(turn: Turn, channel: Channel): Promise<void> {
-    const final = this.deps.reader.finalText(turn.run_id);
-    if (isSilent(final)) return;
-    const media = extractMedia(final);
+  private async postEarly(turn: Turn): Promise<void> {
+    if (turn.target === "none") return;
+    for (const answer of this.answers.due(turn).early) {
+      this.answers.posting(turn.run_id, answer.id);
+      await this.post(turn.target, answer).catch((error) => this.deps.log(`Couldn't post an answer: ${errorText(error)}`));
+    }
+  }
+
+  private async post(channel: Channel, { text: answer, replyTo }: DueAnswer): Promise<void> {
+    if (isSilent(answer)) return;
+    const media = extractMedia(answer);
     const placed = placeFiles(media.text, media.files, (file) => resolve(this.deps.config.homeDir, file));
     const { text, files } = placed;
     try {
-      await this.deps.chat.send(channel, { ...placed, replyTo: turn.reply_to });
+      await this.deps.chat.send(channel, { ...placed, replyTo });
     } catch (error) {
       this.deps.log(`Couldn't post a reply: ${errorText(error)}`);
-      if (files.length) await this.deps.chat.send(channel, { text: `${text}\n\n(couldn't attach a file: ${errorText(error)})`, replyTo: turn.reply_to });
+      if (files.length) await this.deps.chat.send(channel, { text: `${text}\n\n(couldn't attach a file: ${errorText(error)})`, replyTo });
     }
   }
 
@@ -362,6 +378,7 @@ export class OwnerBrain {
     }
     if (batch.some((item) => item.source?.type === "retry")) this.retrying = [receipt.runId, runId];
     this.deps.store.addTurn({ run_id: runId, thread_id: threadId, target: first.target, reply_to: replyTo ?? activeTurn?.reply_to ?? null });
+    this.answers.sent(runId, receipt.runId, replyTo);
   }
 
   private compose(batch: InboxItem[], target: Target): string {

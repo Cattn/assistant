@@ -4,7 +4,7 @@ import type { Pick } from "../src/brain/model.ts";
 import { OwnerBrain } from "../src/brain/owner.ts";
 import { Store } from "../src/db.ts";
 import { localDate } from "../src/lib/time.ts";
-import type { ThreadGroup } from "../src/t3/reader.ts";
+import type { Answer, ThreadGroup } from "../src/t3/reader.ts";
 import { FakeChat, thread } from "./helpers.ts";
 
 const setup = ({ spare = true } = {}) => {
@@ -19,6 +19,8 @@ const setup = ({ spare = true } = {}) => {
   let hasProject = false;
   let lateSteer = false;
   const stop = { works: true, forceWorks: true };
+  const early = new Map<string, Answer[]>();
+  const lastHeard = new Map<string, string[]>();
   const logs: string[] = [];
   const titles = { title: "a thread", group: [] as { threadId: string; group: ThreadGroup }[], fail: false, hang: false, renamed: [] as unknown[] };
   const hooks = { sending: (): void => undefined };
@@ -40,7 +42,8 @@ const setup = ({ spare = true } = {}) => {
     activeRun: () => active,
     whereSentRunWent: (id: string) => moved.get(id) ?? null,
     runStatus: (id: string) => runs.get(id) ?? null,
-    finalText: (id: string) => finals.get(id) ?? "",
+    messageOf: (id: string) => `heard:${id}`,
+    answers: (id: string): Answer[] => [...(early.get(id) ?? []), ...(finals.get(id) ? [{ id: `${id}:last`, text: finals.get(id)!, heard: lastHeard.get(id) ?? [], early: false }] : [])],
     usageLimit: (id: string) => (limits.has(id) ? { resetsAt: limits.get(id)! } : null),
     runAfter: (id: string) => after.get(id) ?? null,
   };
@@ -106,10 +109,11 @@ const setup = ({ spare = true } = {}) => {
       return "m";
     },
   };
-  const brain = new OwnerBrain({
+  const create = () => new OwnerBrain({
     config: { homeDir: "c:/home", brain: { default: { provider: "a", model: "opus", options: [] }, spare: spare ? { provider: "b", model: "astra", options: [] } : null, spareWhenBehind: 20, usageHub: undefined, rotateHours: 24, rotateIdleMinutes: 45, stuckMinutes: 45 } },
     store, chat, reader, control, pickModel: async () => pick, bootstrap: () => "boot", afterTurn: async () => undefined, log: (line) => logs.push(line),
   });
+  let brain = create();
   const complete = (text: string, status = "completed") => {
     finals.set(active!, text);
     runs.set(active!, status);
@@ -146,7 +150,14 @@ const setup = ({ spare = true } = {}) => {
   const pass = async (minutes: number) => {
     for (let i = 0; i < minutes * 3; i++) await tick(20_000);
   };
-  return { titles, logs, quiet, stop, pass, hooks, limit, resume, now: () => clock, rerun, setLateSteer: (value: boolean) => (lateSteer = value), store, chat, brain, calls, complete, tick, boot, setDown: (value: boolean) => (down = value), active: () => active, setModel: (provider: string, name: string) => (model = { provider, model: name }), setPick: (use: Pick["use"]) => (pick = { use, urgent: false, reason: "" }) };
+  const answer = (text: string, ...heard: string[]) => {
+    const list = early.get(active!) ?? [];
+    early.set(active!, [...list, { id: `${active}:${list.length}`, text, heard: heard.map((run) => `heard:${run}`), early: true }]);
+  };
+  const hears = (...runIds: string[]) => lastHeard.set(active!, runIds.map((run) => `heard:${run}`));
+  const sentRuns = () => [...runs.keys()].filter((id) => id.startsWith("run"));
+  const restart = () => (brain = create());
+  return { answer, hears, sentRuns, restart, titles, logs, quiet, stop, pass, hooks, limit, resume, now: () => clock, rerun, setLateSteer: (value: boolean) => (lateSteer = value), store, chat, get brain() { return brain; }, calls, complete, tick, boot, setDown: (value: boolean) => (down = value), active: () => active, setModel: (provider: string, name: string) => (model = { provider, model: name }), setPick: (use: Pick["use"]) => (pick = { use, urgent: false, reason: "" }) };
 };
 
 test("first message starts a full access session and waits for it before delivering", async () => {
@@ -815,4 +826,160 @@ test("a rename that hangs doesn't hold up anything", async () => {
   await s.tick();
   await s.tick();
   assert.ok(s.calls.includes("send:still here"));
+});
+
+const steered = async (channel: "private" | "public" | "secret" = "private") => {
+  const s = setup();
+  await s.boot();
+  const before = s.sentRuns().length;
+  s.brain.enqueue("message", channel, "is the lamp fixed", "m1");
+  await s.tick();
+  s.brain.enqueue("message", channel, "oh wait, it's on", "m2");
+  await s.tick();
+  const [one, two] = s.sentRuns().slice(before) as [string, string];
+  const posts = () => s.chat.sent.map((entry) => [entry.channel, entry.message.text, entry.message.replyTo]);
+  return Object.assign(s, { one, two, posts });
+};
+
+for (const channel of ["private", "public", "secret"] as const) {
+  test(`an answer finished before a steered message is posted in ${channel}, and NO_REPLY only silences the second`, async () => {
+    const s = await steered(channel);
+    s.answer("yes, since tuesday", s.one);
+    await s.tick();
+    assert.deepEqual(s.posts(), [[channel, "yes, since tuesday", "m1"]]);
+    s.hears(s.two);
+    s.complete("NO_REPLY");
+    await s.tick();
+    await s.tick();
+    assert.equal(s.chat.sent.length, 1);
+  });
+}
+
+test("each answer in a run replies to its own message, in order", async () => {
+  const s = await steered();
+  s.answer("first answer", s.one);
+  s.hears(s.two);
+  s.complete("second answer");
+  await s.tick();
+  assert.deepEqual(s.posts(), [["private", "first answer", "m1"], ["private", "second answer", "m2"]]);
+});
+
+test("a silent first answer doesn't silence the second", async () => {
+  const s = await steered();
+  s.answer("NO_REPLY", s.one);
+  s.hears(s.two);
+  s.complete("second answer");
+  await s.tick();
+  assert.deepEqual(s.posts(), [["private", "second answer", "m2"]]);
+});
+
+test("a steered message read during the work still gets one answer for both", async () => {
+  const s = await steered();
+  s.hears(s.one, s.two);
+  s.complete("one for both");
+  await s.tick();
+  assert.deepEqual(s.posts(), [["private", "one for both", "m2"]]);
+});
+
+test("a run that ends without more text after an early answer posts it once", async () => {
+  const s = await steered();
+  s.answer("only answer", s.one);
+  s.complete("");
+  await s.tick();
+  await s.tick();
+  assert.deepEqual(s.posts(), [["private", "only answer", "m1"]]);
+});
+
+test("a restart between two answers repeats and loses nothing", async () => {
+  const s = await steered();
+  s.answer("first answer", s.one);
+  await s.tick();
+  s.restart();
+  await s.tick();
+  s.hears(s.two);
+  s.complete("second answer");
+  await s.tick();
+  s.restart();
+  await s.tick();
+  assert.deepEqual(s.posts(), [["private", "first answer", "m1"], ["private", "second answer", "m2"]]);
+  assert.equal(s.store.get("brain.answers"), null);
+});
+
+test("an answer that was finished before a turn failed is still posted", async () => {
+  const s = await steered("secret");
+  s.answer("first answer", s.one);
+  s.complete("half a thought", "failed");
+  await s.tick();
+  assert.deepEqual(s.posts().map(([channel, , reply]) => [channel, reply]), [["secret", "m1"], ["secret", "m2"]]);
+  assert.match(s.chat.sent[1]!.message.text!, /died on me/);
+});
+
+test("an answer that was finished before usage ran out isn't repeated by the resumed turn", async () => {
+  const s = await steered();
+  s.answer("first answer", s.one);
+  const failed = s.limit(Date.now() + 3_600_000);
+  await s.tick();
+  assert.deepEqual(s.posts()[0], ["private", "first answer", "m1"]);
+  assert.match(s.chat.sent[1]!.message.text!, /out of claude usage/);
+  s.resume(failed);
+  await s.tick();
+  s.complete("second answer");
+  await s.tick();
+  await s.tick();
+  assert.deepEqual(s.posts().slice(2), [["private", "second answer", "m2"]]);
+});
+
+test("an answer that was finished before a turn got stuck is posted once", async () => {
+  const s = await steered();
+  s.answer("first answer", s.one);
+  await s.pass(50);
+  assert.equal(s.posts().filter(([, text]) => text === "first answer").length, 1);
+  assert.ok(s.calls.some((call) => call.startsWith("interrupt:")));
+  assert.ok(s.posts().some(([, text]) => /got stuck/.test(text!)));
+});
+
+test("a steered message that got its own turn leaves the first answer with the first message", async () => {
+  const s = setup();
+  await s.boot();
+  s.setLateSteer(true);
+  const before = s.sentRuns().length;
+  s.brain.enqueue("message", "private", "is the lamp fixed", "m1");
+  await s.tick();
+  s.brain.enqueue("message", "private", "oh wait, it's on", "m2");
+  await s.tick();
+  const [one, two] = s.sentRuns().slice(before) as [string, string];
+  s.hears(one);
+  s.complete("first answer");
+  s.rerun(two);
+  await s.tick();
+  s.hears(two);
+  s.complete("second answer");
+  await s.tick();
+  assert.deepEqual(s.chat.sent.map((entry) => [entry.message.text, entry.message.replyTo]), [["first answer", "m1"], ["second answer", "m2"]]);
+});
+
+test("an answer to something typed in t3 before the first discord message stays in t3", async () => {
+  const s = await steered();
+  s.answer("for t3 only", "typed in t3");
+  s.answer("first answer", s.one);
+  s.hears(s.two);
+  s.complete("second answer");
+  await s.tick();
+  assert.deepEqual(s.posts().map(([, text]) => text), ["first answer", "second answer"]);
+});
+
+test("an early answer that can't be posted is logged and doesn't stop the next one", async () => {
+  const s = await steered();
+  const send = s.chat.send.bind(s.chat);
+  const tried = refuse(s.chat);
+  s.answer("first answer", s.one);
+  await s.tick();
+  await s.tick();
+  assert.deepEqual(tried, ["private"]);
+  assert.ok(s.logs.some((line) => line.includes("no access")));
+  s.chat.send = send;
+  s.hears(s.two);
+  s.complete("second answer");
+  await s.tick();
+  assert.deepEqual(s.posts(), [["private", "second answer", "m2"]]);
 });

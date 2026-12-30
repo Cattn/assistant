@@ -92,7 +92,7 @@ test("another t3 version or database layout is pointed out", () => {
     CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, requested_at, payload_json);
     CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, status);
     CREATE TABLE orchestration_v2_projection_messages (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json);
-    CREATE TABLE orchestration_v2_projection_turn_items (thread_id, run_id, type, updated_at, payload_json);
+    CREATE TABLE orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json);
     CREATE TABLE orchestration_v2_projection_subagents (thread_id, run_id, child_thread_id, status, updated_at);
   `);
   assert.deepEqual(t3Warnings(home, reader), []);

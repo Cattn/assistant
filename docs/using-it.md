@@ -128,7 +128,7 @@ While T3 Code is closed it keeps the last numbers. It's empty without a hub, or 
 
 ## Under the hood
 
-One process (`src/main.ts`) holds the Discord connection, hands messages to T3 Code, watches threads, fires reminders and posts replies. The brain never polls. Its last message each turn is what gets posted.
+One process (`src/main.ts`) holds the Discord connection, hands messages to T3 Code, watches threads, fires reminders and posts replies. The brain never polls. Its last message each turn is what gets posted. If you write again just as it finishes an answer, that answer is posted too, and the next one follows.
 
 The brain is one T3 thread in full access mode, in its own project, `~/assistant-home`. It stays in that thread. About once a day, and on `/fresh`, it saves anything worth keeping and clears its context in place. The thread is called `Assistant` with the date of the last clear, and so is its thread group if it has one. Pick your own name for either, and the bot leaves it alone. Its memory is plain files in that folder, kept in git.
 

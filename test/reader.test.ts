@@ -89,3 +89,60 @@ test("a group is read with every thread in it, icon included, the asked one firs
   assert.deepEqual(reader.groupOf("alone"), []);
   assert.deepEqual(reader.groupOf("plain"), []);
 });
+
+interface Item {
+  type: string;
+  text?: string;
+  phase?: string;
+  intent?: string;
+  driver?: string;
+  status?: string;
+}
+
+const answersOf = (items: Item[]) => {
+  const home = tempDir();
+  mkdirSync(join(home, "userdata"));
+  const reader = new T3Reader(home);
+  const db = new DatabaseSync(reader.file);
+  db.exec(`
+    CREATE TABLE orchestration_v2_projection_turn_items (run_id, ordinal, type, status, payload_json);
+    CREATE TABLE orchestration_v2_projection_messages (message_id, run_id, role, streaming, created_at, payload_json);
+  `);
+  items.forEach(({ type, text, phase, intent, driver = "claudeAgent", status = "completed" }, index) => {
+    const id = `i${index}`;
+    const spoken = type.endsWith("_message");
+    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES ('r', ?, ?, ?, ?)").run(index, type, status, JSON.stringify({ ...(spoken ? { messageId: id, text } : {}), phase, inputIntent: intent, nativeItemRef: type === "user_message" ? null : { driver } }));
+    if (spoken) db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, 'r', ?, 0, ?, ?)").run(id, type === "user_message" ? "user" : "assistant", at(index), JSON.stringify({ text }));
+  });
+  db.close();
+  return reader.answers("r").map(({ text, heard, early }) => [early ? "early" : "last", text, heard.join(" ")]);
+};
+
+const asked: Item = { type: "user_message", text: "is the lamp fixed", intent: "turn_start" };
+const steer: Item = { type: "user_message", text: "oh wait, it's on", intent: "promoted_queued_to_steer" };
+const tool: Item = { type: "command_execution" };
+const said = (text: string, phase?: string, rest: Partial<Item> = {}): Item => ({ type: "assistant_message", text, phase, ...rest });
+const done = "final_answer";
+
+test("an answer finished right before a steered message counts, with what each one heard", () => {
+  assert.deepEqual(answersOf([asked, { type: "reasoning" }, tool, said("yes, since tuesday", done), steer, said("NO_REPLY"), { type: "checkpoint" }]), [
+    ["early", "yes, since tuesday", "i0"], ["last", "NO_REPLY", "i4"],
+  ]);
+  assert.deepEqual(answersOf([asked, said("one", done), steer, tool, said("two", done), { ...steer, intent: "steer" }, steer, said("three")]), [
+    ["early", "one", "i0"], ["early", "two", "i2"], ["last", "three", "i5 i6"],
+  ]);
+});
+
+test("text between tool calls never counts as an answer", () => {
+  const last = ["last", "both done", "i0 i3"];
+  assert.deepEqual(answersOf([asked, said("looking now"), tool, steer, said("still looking"), tool, said("both done")]), [last]);
+  for (const text of [said("looking now"), said("looking now", "commentary"), said("looking now", done, { driver: "antigravity" }), said("looking now", done, { status: "interrupted" })]) {
+    assert.deepEqual(answersOf([asked, tool, text, steer, said("both done")]), [["last", "both done", "i0 i3"]]);
+  }
+  for (const next of [tool, { type: "notification" }, { type: "reasoning" }]) assert.deepEqual(answersOf([asked, said("looking now", done), next, steer, said("both done")]), [last]);
+});
+
+test("a run without more text after an early answer has just that one, and an empty run has none", () => {
+  assert.deepEqual(answersOf([asked, said("yes", done), steer, tool]), [["early", "yes", "i0"]]);
+  assert.deepEqual(answersOf([asked, tool]), []);
+});
