@@ -132,11 +132,11 @@ const threadSelect = `
     SELECT run_id FROM orchestration_v2_projection_runs
     WHERE thread_id = t.thread_id AND status <> 'cancelled' ORDER BY ordinal DESC LIMIT 1)`;
 
-const stateOf = (row: ThreadRow): ThreadState => {
-  if (row.pending) return "needs-you";
-  if (row.run_status && busy.has(row.run_status)) return "working";
-  if (row.run_status === "failed") return "failed";
-  if (row.run_status === "completed") return "done";
+export const stateOf = ({ pending, runStatus }: { pending: boolean; runStatus: string | null }): ThreadState => {
+  if (pending) return "needs-you";
+  if (runStatus && busy.has(runStatus)) return "working";
+  if (runStatus === "failed") return "failed";
+  if (runStatus === "completed") return "done";
   return "idle";
 };
 
@@ -144,7 +144,7 @@ const toThread = (row: ThreadRow): ThreadInfo => ({
   threadId: row.thread_id,
   projectId: row.project_id,
   title: row.title,
-  state: stateOf(row),
+  state: stateOf({ pending: row.pending !== 0, runStatus: row.run_status }),
   settled: row.settled_override === "settled" || (row.settled_override === null && row.settled_at !== null),
   settledAt: row.settled_at,
   snoozed: row.snoozed_until !== null && Date.parse(row.snoozed_until) > Date.now(),

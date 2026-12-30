@@ -12,6 +12,8 @@ import { oneLine, placeFiles, truncate, untrusted } from "./lib/text.ts";
 import { ago, clock, parseDuration } from "./lib/time.ts";
 import { contactSheet, recordScreen, shotPage, shotScreen } from "./media.ts";
 import type { Memory } from "./memory.ts";
+import type { T3Control } from "./t3/control.ts";
+import { findEnvironment } from "./t3/linked.ts";
 import type { T3Reader } from "./t3/reader.ts";
 import { threadOverview } from "./threads.ts";
 import { readTwitter } from "./twitter.ts";
@@ -27,6 +29,7 @@ export interface CommandDeps {
   store: Store;
   chat: Chat;
   reader: Pick<T3Reader, "threads" | "projects" | "thread" | "searchUserMessages">;
+  linked: Pick<T3Control, "links" | "linkedThread">;
   memory: Memory;
   brainThread: () => string | null;
   report: (target: Channel, body: string) => void;
@@ -59,8 +62,9 @@ talking
 
 work
   threads [--hours 24]              needs you / working / inactive / recently settled
-  watch THREAD_ID [--channel private|secret] [NOTE]
-                                    wake you when it finishes, fails or needs input. that turn posts to the channel, and watching it again keeps it
+  watch THREAD_ID [--on MACHINE] [--channel private|secret] [NOTE]
+                                    wake you when it finishes, fails or needs input. that turn posts to the channel, and watching it again keeps it.
+                                    --on is for a thread on a linked machine, by the machine's name or environment id
   unwatch THREAD_ID
   activity [--days 3]               commits (pushed and not) and prs
   usage                             claude and codex usage and pace, from the hub
@@ -103,6 +107,7 @@ export const usageText = (upload: boolean): string => baseUsage + (upload ? uplo
 const options = {
   channel: { type: "string" },
   reply: { type: "string" },
+  on: { type: "string" },
   file: { type: "string", multiple: true },
   limit: { type: "string" },
   all: { type: "boolean" },
@@ -233,12 +238,16 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
     case "watch": {
       const id = need(positionals[0], "thread id");
       if (id === deps.brainThread()) throw new Error("That's your own thread.");
-      const thread = reader.thread(id);
-      if (!thread) throw new Error("No thread with that id.");
+      const before = store.watches().find((watch) => watch.thread_id === id);
+      const on = values.on !== undefined ? findEnvironment(await deps.linked.links(), need(values.on, "--on"))
+        : before?.environment ? { environmentId: before.environment, label: before.environment_label } : null;
+      const thread = on ? (await deps.linked.linkedThread(on.environmentId, id))?.thread : reader.thread(id);
+      if (!thread) throw new Error(on ? `No thread with that id on ${on.label}.` : "No thread with that id here. If it's on a linked machine, add --on MACHINE.");
       const picked = values.channel === undefined ? null : channelOf(values.channel);
       if (picked === "public") throw new Error("Threads report to private or secret.");
       if (picked === "secret" && store.noticeChannel() !== "secret") throw new Error("The secret channel isn't set up.");
-      const channel = store.watch(id, positionals.length > 1 ? oneLine(body(1), 300) : "", picked);
+      const channel = store.watch(id, positionals.length > 1 ? oneLine(body(1), 300) : "", picked, on);
+      if (on) return `watching a thread on ${on.label}, its turns post to ${channel}\n${untrusted("thread title", oneLine(thread.title, 100))}`;
       const warning = thread.runtimeMode === "full-access" ? "" : ` (it's in ${thread.runtimeMode} mode, so it can't message this thread directly. you'll still hear when it finishes)`;
       return `watching "${thread.title}", its turns post to ${channel}${warning}`;
     }

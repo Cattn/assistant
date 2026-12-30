@@ -172,6 +172,7 @@ const guests = new GuestDesk({
 const watcher = new ThreadWatcher({
   store,
   reader,
+  linked: control,
   digestMinutes: config.digestMinutes,
   brainThread: () => brain.threadId,
   emit: (target, body) => brain.enqueue("event", target, body),
@@ -180,7 +181,7 @@ const watcher = new ThreadWatcher({
 const watchers = new CustomWatchers({ store, home: config.homeDir, log, emit: (target, body) => brain.enqueue("event", target, body) });
 
 const api = await startApi(config.dataDir, config.apiPort, (input) => runCommand({
-  config, store, chat: gateway, reader, memory,
+  config, store, chat: gateway, reader, linked: control, memory,
   brainThread: () => brain.threadId,
   report: (target, body) => brain.enqueue("event", target, body),
   usage: usageText,
@@ -244,6 +245,7 @@ const every = (ms: number, name: string, work: () => void | Promise<void>): Node
 const timers = [
   every(1_000, "Brain", () => (gateway.ready() && gateway.channelId("private") ? brain.tick() : undefined)),
   every(5_000, "Thread watcher", () => watcher.tick()),
+  every(30_000, "Linked threads", () => watcher.checkLinked()),
   every(1_000, "Custom watchers", () => watchers.tick()),
   every(5_000, "Wakes", () => {
     for (const wake of store.takeDueWakes()) brain.enqueue("event", wake.target, `[wake ${wake.id}${Date.now() - wake.due_at > 5 * 60_000 ? `, late: it was due ${clock(wake.due_at)} but you were offline. skip it if it no longer matters` : ""}] you set this: ${wake.body}`);

@@ -103,6 +103,16 @@ node src/cli.ts tell "the deploy is done"
 node src/cli.ts tell --channel secret "the audit is done"
 ```
 
+### Threads on your other machines
+
+If you linked other machines to this one in T3 Code (`t3 environment list` shows them), the assistant can work with threads there too. Name the machine: "start a thread on studio that updates the site", "what is running on studio?", "tell me when that one is done".
+
+- It works through T3 Code's links, with the access you gave each one. A read-only link can only be looked at.
+- It only starts, messages or stops things there when you ask. Nobody else can ask for that, trusted or not.
+- It hears within about 30 seconds when a thread it watches there finishes, fails or needs input. If a machine doesn't answer for 30 minutes, it hears that once, and the watch goes on when the machine is back.
+- `/threads` and the summary of threads you start yourself only cover this machine.
+- Links expire. Renew them in T3 Code.
+
 ## Watchers and reminders
 
 Ask it to watch, wait for or check on something. It writes a small script in `~/assistant-home/watchers`, and the bot runs that, either every so often or as one long-running process. The brain is only woken when the script prints something, so waiting uses no model usage.

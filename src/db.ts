@@ -103,6 +103,8 @@ export interface Watch {
   note: string;
   last_key: string;
   target: Channel;
+  environment: string;
+  environment_label: string;
 }
 
 export interface CustomWatcher {
@@ -174,7 +176,7 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS watches (
         thread_id TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', last_key TEXT NOT NULL DEFAULT '',
-        target TEXT NOT NULL DEFAULT 'private'
+        target TEXT NOT NULL DEFAULT 'private', environment TEXT NOT NULL DEFAULT '', environment_label TEXT NOT NULL DEFAULT ''
       );
     `);
     const columns = this.rows<{ name: string }>("PRAGMA table_info(messages)");
@@ -185,6 +187,7 @@ export class Store {
     if (!wakeColumns.some((column) => column.name === "target")) this.db.exec("ALTER TABLE wakes ADD COLUMN target TEXT NOT NULL DEFAULT 'private'");
     const watchColumns = this.rows<{ name: string }>("PRAGMA table_info(watches)");
     if (!watchColumns.some((column) => column.name === "target")) this.db.exec("ALTER TABLE watches ADD COLUMN target TEXT NOT NULL DEFAULT 'private'");
+    for (const name of ["environment", "environment_label"]) if (!watchColumns.some((column) => column.name === name)) this.db.exec(`ALTER TABLE watches ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
   }
 
   private rows<T>(sql: string, ...params: (string | number | null)[]): T[] {
@@ -459,9 +462,11 @@ export class Store {
     return due;
   }
 
-  watch(threadId: string, note: string, target: Channel | null = null): Channel {
+  watch(threadId: string, note: string, target: Channel | null = null, on: { environmentId: string; label: string } | null = null): Channel {
     const channel = target ?? this.watches().find((watch) => watch.thread_id === threadId)?.target ?? "private";
-    this.run("INSERT INTO watches (thread_id, note, target) VALUES (?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET note = excluded.note, target = excluded.target", threadId, note, channel);
+    this.run(`INSERT INTO watches (thread_id, note, target, environment, environment_label) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(thread_id) DO UPDATE SET note = excluded.note, target = excluded.target, environment = excluded.environment, environment_label = excluded.environment_label`,
+      threadId, note, channel, on?.environmentId ?? "", on?.label ?? "");
     return channel;
   }
 
