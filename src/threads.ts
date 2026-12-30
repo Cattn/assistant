@@ -7,6 +7,7 @@ export interface ThreadView {
   hide?: string | null;
   showIds?: boolean;
   settledHours?: number;
+  cap?: number;
 }
 
 export const threadOverview = (threads: ThreadInfo[], projects: ProjectInfo[], view: ThreadView = {}): string => {
@@ -23,10 +24,11 @@ export const threadOverview = (threads: ThreadInfo[], projects: ProjectInfo[], v
     ...(items.length ? items.slice(0, cap).map(line) : ["- none"]),
     ...(items.length > cap ? [`- and ${items.length - cap} more`] : []),
   ];
+  const cap = view.cap ?? 15;
   return [
-    ...section("needs you", open.filter((thread) => thread.state === "needs-you"), 15),
-    ...section("working", open.filter((thread) => thread.state === "working"), 15),
-    ...section("inactive", open.filter((thread) => thread.state !== "needs-you" && thread.state !== "working"), 15),
+    ...section("needs you", open.filter((thread) => thread.state === "needs-you"), cap),
+    ...section("working", open.filter((thread) => thread.state === "working"), cap),
+    ...section("inactive", open.filter((thread) => thread.state !== "needs-you" && thread.state !== "working"), cap),
     ...section("recently settled", visible.filter((thread) => thread.settled && thread.settledAt && Date.parse(thread.settledAt) >= cutoff), 10),
   ].join("\n");
 };
@@ -34,5 +36,5 @@ export const threadOverview = (threads: ThreadInfo[], projects: ProjectInfo[], v
 export const everywhere = (threads: ThreadInfo[], projects: ProjectInfo[], linked: MachineThreads, view: ThreadView = {}): string => {
   const all = [...threads, ...linked.threads].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const problems = [...new Set(linked.problems)].map((problem) => `- ${oneLine(problem, 200)}`);
-  return [threadOverview(all, [...projects, ...linked.projects], view), ...(problems.length ? ["**not included**", ...problems] : [])].join("\n");
+  return [threadOverview(all, [...projects, ...linked.projects], { cap: linked.threads.length ? 40 : 15, ...view }), ...(problems.length ? ["**not included**", ...problems] : [])].join("\n");
 };
