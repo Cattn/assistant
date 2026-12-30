@@ -103,7 +103,7 @@ test("another t3 version or database layout is pointed out", () => {
   `);
   assert.deepEqual(t3Warnings(home, reader), []);
   runtime("9.9.9");
-  assert.match(t3Warnings(home, reader).join("\n"), /T3 Code is 9\.9\.9, but this bot was tested with 0\.1\.18/);
+  assert.match(t3Warnings(home, reader).join("\n"), /T3 Code is 9\.9\.9, but this bot was tested with 0\.1\.19/);
   db.exec("ALTER TABLE projection_projects DROP COLUMN workspace_root; DROP TABLE orchestration_v2_projection_subagents");
   db.close();
   assert.match(t3Warnings(home, reader).at(-1)!, /Missing: projection_projects\.workspace_root, orchestration_v2_projection_subagents$/);

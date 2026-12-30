@@ -3,7 +3,7 @@ import { errorText } from "../lib/log.ts";
 import { cliPath } from "./control.ts";
 import type { T3Reader } from "./reader.ts";
 
-export const testedVersion = "0.1.18-nightly.20261226.6805";
+export const testedVersion = "0.1.19-nightly.20261230.7032";
 
 export const t3Warnings = (t3Home: string, reader: Pick<T3Reader, "file" | "version" | "missingColumns">): string[] => {
   const warnings: string[] = [];
