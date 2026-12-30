@@ -142,7 +142,12 @@ export class T3Control {
     return this.token.value;
   }
 
-  private origin(): string {
+  async pairingCode(): Promise<string> {
+    const output = await this.cli(["auth", "pairing", "create", "--scope", "orchestration:read", "--ttl", "2m", "--label", "Discord assistant (read only)", "--json"]);
+    return parseJson<{ credential: string }>(output).credential;
+  }
+
+  origin(): string {
     const runtime = JSON.parse(readFileSync(join(this.t3Home, "userdata", "server-runtime.json"), "utf8")) as { origin: string };
     return runtime.origin;
   }

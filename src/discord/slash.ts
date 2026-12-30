@@ -11,7 +11,7 @@ export interface SlashDeps {
   gateway: Gateway;
   store: Store;
   ownerId: string;
-  threads: () => string;
+  threads: () => Promise<string>;
   activity: () => Promise<string>;
   usage: () => Promise<string>;
   watchers: (stop: string | null) => string;

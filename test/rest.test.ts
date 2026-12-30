@@ -133,7 +133,7 @@ test("commands: search is theirs by default, others' text comes back marked", as
   const reports: string[] = [];
   const deps: CommandDeps = {
     config: { homeDir: tempDir(), t3Home: ".", ownerId, upload: null }, store, chat, memory: new Memory("."), brainThread: () => "brain", report: (_target, body) => reports.push(body), usage: async () => "", watchers: { add: () => undefined, remove: () => true, resume: () => true, describe: () => "" }, takeOver: async () => 0,
-    linked: { links: async () => [], linkedThread: async () => null },
+    linked: { links: async () => [], linkedThread: async () => null }, machines: { read: async () => ({ threads: [], projects: [], problems: [] }) },
     reader: { threads: () => [], projects: () => [], thread: (id) => (id === "t9" ? thread({ threadId: "t9", runtimeMode: "auto" }) : null), searchUserMessages: () => [] },
   };
   const run = (...argv: string[]) => runCommand(deps, { argv, stdin: "from stdin", cwd: "." });

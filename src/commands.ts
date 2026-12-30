@@ -14,8 +14,9 @@ import { contactSheet, recordScreen, shotPage, shotScreen } from "./media.ts";
 import type { Memory } from "./memory.ts";
 import type { T3Control } from "./t3/control.ts";
 import { findEnvironment } from "./t3/linked.ts";
+import type { Machines } from "./t3/machines.ts";
 import type { T3Reader } from "./t3/reader.ts";
-import { threadOverview } from "./threads.ts";
+import { everywhere, threadOverview } from "./threads.ts";
 import { readTwitter } from "./twitter.ts";
 
 export interface CommandInput {
@@ -30,6 +31,7 @@ export interface CommandDeps {
   chat: Chat;
   reader: Pick<T3Reader, "threads" | "projects" | "thread" | "searchUserMessages">;
   linked: Pick<T3Control, "links" | "linkedThread">;
+  machines: Pick<Machines, "read">;
   memory: Memory;
   brainThread: () => string | null;
   report: (target: Channel, body: string) => void;
@@ -61,7 +63,7 @@ talking
   said WORDS                        things they typed in t3 threads
 
 work
-  threads [--hours 24]              needs you / working / inactive / recently settled
+  threads [--hours 24]              needs you / working / inactive / recently settled, on this machine and then on linked ones
   watch THREAD_ID [--on MACHINE] [--channel private|secret] [NOTE]
                                     wake you when it finishes, fails or needs input. that turn posts to the channel, and watching it again keeps it.
                                     --on is for a thread on a linked machine, by the machine's name or environment id
@@ -233,7 +235,11 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
     }
     case "threads": {
       const hours = count(values.hours, 24, 24 * 30);
-      return threadOverview(reader.threads(Date.now() - 14 * 86_400_000), reader.projects(), { hide: deps.brainThread(), showIds: true, settledHours: hours });
+      const since = Date.now() - 14 * 86_400_000;
+      const view = { hide: deps.brainThread(), showIds: true, settledHours: hours };
+      const linked = await deps.machines.read(since);
+      const here = threadOverview(reader.threads(since), reader.projects(), view);
+      return linked.threads.length || linked.problems.length ? `${here}\n\n${untrusted("threads on linked machines", everywhere([], [], linked, view))}` : here;
     }
     case "watch": {
       const id = need(positionals[0], "thread id");

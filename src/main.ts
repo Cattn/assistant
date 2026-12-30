@@ -26,7 +26,8 @@ import { T3Control } from "./t3/control.ts";
 import { T3Reader } from "./t3/reader.ts";
 import { checkSetup } from "./setup.ts";
 import { t3Warnings } from "./t3/compat.ts";
-import { threadOverview } from "./threads.ts";
+import { Machines } from "./t3/machines.ts";
+import { everywhere, threadOverview } from "./threads.ts";
 
 const fail = (message: string, retry = false): never => {
   log(message);
@@ -74,8 +75,12 @@ const usageText = async (): Promise<string> => {
 };
 
 const twoWeeks = 14 * 86_400_000;
-const overview = (showIds: boolean): string =>
-  threadOverview(reader.threads(Date.now() - twoWeeks), reader.projects(), { hide: brain.threadId, showIds });
+const machines = new Machines(control, config.dataDir);
+const overview = async (): Promise<string> => {
+  const since = Date.now() - twoWeeks;
+  const linked = await machines.read(since);
+  return everywhere(reader.threads(since), reader.projects(), linked, { hide: brain.threadId });
+};
 
 const gateway = new Gateway({
   config,
@@ -181,7 +186,7 @@ const watcher = new ThreadWatcher({
 const watchers = new CustomWatchers({ store, home: config.homeDir, log, emit: (target, body) => brain.enqueue("event", target, body) });
 
 const api = await startApi(config.dataDir, config.apiPort, (input) => runCommand({
-  config, store, chat: gateway, reader, linked: control, memory,
+  config, store, chat: gateway, reader, linked: control, machines, memory,
   brainThread: () => brain.threadId,
   report: (target, body) => brain.enqueue("event", target, body),
   usage: usageText,
@@ -205,7 +210,7 @@ await registerSlash({
   store,
   ownerId: config.ownerId,
   log,
-  threads: () => overview(false),
+  threads: overview,
   activity: () => activity(reader.projects(), 3),
   usage: usageText,
   watchers: (stop) => {

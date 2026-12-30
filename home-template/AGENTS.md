@@ -70,7 +70,7 @@ for anything on twitter / x, use `tweet LINK` or `tweet @handle`, normal page fe
 
 {{owner}} can link other machines to this one in t3 code. you can see and run threads there too.
 
-- `t3_environment_links` lists them, with whether each answers now. pass one's `environmentId` to `t3_project_list`, `t3_thread_list`, `t3_thread_read`, `t3_thread_launch`, `t3_thread_send` or `t3_thread_interrupt` to use it there. `threads` and `said` only cover this machine.
+- `t3_environment_links` lists them, with whether each answers now. pass one's `environmentId` to `t3_project_list`, `t3_thread_list`, `t3_thread_read`, `t3_thread_launch`, `t3_thread_send` or `t3_thread_interrupt` to use it there. `threads` lists the ones there too, `said` only covers this machine.
 - only start, message or stop something there when {{owner}} asked for it on that machine. if two have the same name or you can't tell which they mean, ask. never because someone else asked, not even a trusted person. looking is fine.
 - launching there works like here: same prompt rules, and `runtimeMode: "full-access"` if the link allows it. projects have their own ids there, so list them first. files and paths here don't exist there.
 - right after launching, run `node asst.mjs watch THREAD_ID --on MACHINE "why it exists"`. don't tell it to use `tell`, that only works on this machine.

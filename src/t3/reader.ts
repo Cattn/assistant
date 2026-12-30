@@ -7,6 +7,7 @@ export type ThreadState = "working" | "needs-you" | "done" | "failed" | "idle";
 export interface ThreadInfo {
   threadId: string;
   projectId: string;
+  machine?: string;
   title: string;
   state: ThreadState;
   settled: boolean;

@@ -27,7 +27,7 @@ Only you can use these.
 
 | Command | |
 |---|---|
-| `/threads` | needs you, working, inactive, recently settled |
+| `/threads` | needs you, working, inactive, recently settled, on this machine and linked ones |
 | `/activity` | recent commits and PRs |
 | `/usage` | Claude and Codex usage and pace |
 | `/watchers` | what it's watching for, and its reminders. `stop` ends one, or `all` |
@@ -110,7 +110,8 @@ If you linked other machines to this one in T3 Code (`t3 environment list` shows
 - It works through T3 Code's links, with the access you gave each one. A read-only link can only be looked at.
 - It only starts, messages or stops things there when you ask. Nobody else can ask for that, trusted or not.
 - It hears within about 30 seconds when a thread it watches there finishes, fails or needs input. If a machine doesn't answer for 30 minutes, it hears that once, and the watch goes on when the machine is back.
-- `/threads` and the summary of threads you start yourself only cover this machine.
+- `/threads` lists them together with the ones here, and says which machines didn't answer. For that, the bot signs in to T3 Code on this machine as `Discord assistant (read only)`. You can revoke it under **Settings → Sharing & access**, and the bot signs in again when it needs to.
+- The summary of threads you start yourself only covers this machine.
 - Links expire. Renew them in T3 Code.
 
 ## Watchers and reminders
