@@ -19,23 +19,36 @@ It checks what's installed, takes you through the Discord part, and suggests set
 
 ## What it's like
 
-> **you**: the signup page is broken on phones, can you get that fixed
->
-> **assistant**: on it, started `Fix signup on phones`. i'll tell you when it's done
->
-> *20 minutes later*
->
-> **assistant**: fixed. the keyboard was covering the button. the pr is up, want me to merge it?
->
-> **you**: yes. and remind me tomorrow at 9 to check the numbers
->
-> **assistant**: merged. i'll ping you at 9
+> **you:** the signup page is broken on phones, can you get that fixed<br>
+> **assistant:** on it, started `Fix signup on phones`. i'll tell you when it's done<br>
+> **assistant:** fixed, the keyboard was covering the button. want me to merge the pr?<br>
+> **you:** yes. and remind me tomorrow at 9 to check the numbers
 
 ## Make it yours
 
 Your own rules go in `OWNER.md` in the assistant's folder, `~/assistant-home`: how it should talk, what it should always or never do. Write them yourself, or just tell the assistant. Updates never touch that file. After changing it by hand, run `/fresh` so the assistant reads it.
 
 Everything else is in `.env`, see [Settings](docs/settings.md).
+
+## How it works
+
+```
+you ──► #private ─┐                ┌─► small job: does it itself
+you ──► #secret ──┼─► main brain ──┤
+you ──► #public ──┘                └─► big job: starts a T3 Code thread
+
+others ──► #public ──► guest agent ──► answers, or passes a message on
+```
+
+- **Private** is for everyday use. The bot only listens to you there, so it's fine if a friend can read it.
+- **Secret** is for things nobody else should see.
+- **Public** is where other people can ask it things.
+
+The **main brain** is a normal T3 Code thread with full access to your computer. Only you can tell it what to do, and you can open the thread to see what it does.
+
+The **guest agent** talks to everyone else. It can't see your files, your private channels or the brain's memory.
+
+Waiting doesn't use any of your Claude usage. The brain wakes up when you write, a thread finishes, or something it watches for happens. About once a day it saves what's worth remembering to files and starts with a clear head.
 
 ## Docs
 
@@ -44,48 +57,6 @@ Everything else is in `.env`, see [Settings](docs/settings.md).
 - [Compatibility](docs/compatibility.md): T3 Code versions, macOS and Linux
 - [Setup guide for agents](docs/agent-setup.md)
 - [AGENTS.md](AGENTS.md): how the code is laid out, and the rules that keep it safe
-
-## How it works
-
-Three channels, and two separate agents behind them:
-
-```
-you ───► #private ─┐
-you ───► #secret ──┼─► main brain
-you ───► #public ──┘   (full access)
-
-others ► #public ────► guest agent
-                       (locked down)
-```
-
-| Channel | Who it listens to | For |
-|---|---|---|
-| private | you | everyday use, fine for a friend to read |
-| secret | you | things nobody else should see |
-| public | everyone | other people can ask it things |
-
-The **main brain** is a normal T3 Code thread, so you can open it and see what it does. Only you can tell it what to do.
-
-The **guest agent** talks to everyone else. It has no access to your files, your private channels or the brain's memory. When someone needs you, it passes their message on.
-
-When you ask for something:
-
-```
-      your message
-           │
-           ▼
-       main brain
-       │        │
-   small job   big job
-       │        │
-       │        ▼
-       │   T3 Code thread
-       │        │
-       ▼        ▼
-     answer in Discord
-```
-
-It waits without using any of your Claude usage, and wakes up when you write, a thread finishes, or something it watches for happens. About once a day it saves what's worth remembering to files and starts with a clear head.
 
 ## What you can ask
 
