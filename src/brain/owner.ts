@@ -343,6 +343,10 @@ export class OwnerBrain {
 
     const threadId = await this.ensureThread();
     const active = this.deps.reader.activeRun(threadId);
+    if (this.deps.store.get("brain.needsAccess") === threadId) {
+      if (active) return;
+      await this.giveAccess(threadId);
+    }
     const turns = this.deps.store.turns().filter((turn) => turn.thread_id === threadId);
     const activeTurn = turns.find((turn) => turn.run_id === active);
     if (turns.some((turn) => turn.run_id !== active)) return;
@@ -416,12 +420,19 @@ export class OwnerBrain {
     this.deps.store.set("brain.needsFresh", null);
     this.modelCheckedAt = Date.now();
     this.titles.check();
-    await this.deps.control.setFullAccess(started.threadId);
-    await this.deps.control.keepOpen(started.threadId).catch((error) => this.deps.log(`Couldn't turn off auto-settle: ${errorText(error)}`));
+    this.deps.store.set("brain.needsAccess", started.threadId);
     this.deps.log(`Started brain thread ${started.threadId} on ${choice.model}: ${pick.reason}`);
     const runId = started.runId ?? this.deps.reader.activeRun(started.threadId);
     if (runId) this.deps.store.addTurn({ run_id: runId, thread_id: started.threadId, target: "none", reply_to: null });
+    // Newer T3 Code versions refuse this while the first turn runs. Then flush does it once that turn is over.
+    await this.giveAccess(started.threadId).catch(() => undefined);
     return started.threadId;
+  }
+
+  private async giveAccess(threadId: string): Promise<void> {
+    await this.deps.control.setFullAccess(threadId);
+    this.deps.store.set("brain.needsAccess", null);
+    await this.deps.control.keepOpen(threadId).catch((error) => this.deps.log(`Couldn't turn off auto-settle: ${errorText(error)}`));
   }
 
   private async refresh(thread: ThreadInfo): Promise<void> {
