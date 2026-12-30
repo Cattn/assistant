@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import ffmpegPath from "ffmpeg-static";
-import { exec } from "./lib/exec.ts";
+import { exec, onPath } from "./lib/exec.ts";
 
 const ffmpeg = ffmpegPath as unknown as string | null;
 
@@ -26,20 +26,22 @@ const windowsOnly = (): void => {
 };
 
 const browser = (t3Home: string): string => {
-  const root = join(t3Home, "tools", "chrome-headless-shell", "win64");
+  const linux = process.platform === "linux";
+  const root = join(t3Home, "tools", "chrome-headless-shell", linux ? "linux64" : "win64");
   const bundled = existsSync(root)
-    ? readdirSync(root).sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).map((version) => join(root, version, "chrome-headless-shell.exe"))
+    ? readdirSync(root).sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).map((version) => join(root, version, linux ? "chrome-headless-shell" : "chrome-headless-shell.exe"))
     : [];
+  // T3 Code's own copy needs system libraries that may be missing on Linux, so an installed browser goes first there.
+  const installed = linux ? onPath(["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "microsoft-edge"]) : undefined;
   const candidates = [
+    ...(installed ? [installed] : []),
     ...bundled,
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
   ];
   const found = candidates.find((path) => existsSync(path));
-  if (!found) throw new Error("No Chrome or Edge found for page screenshots.");
+  if (!found) throw new Error("No Chrome, Chromium or Edge found for page screenshots.");
   return found;
 };
 

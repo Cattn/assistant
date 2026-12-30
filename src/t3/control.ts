@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ModelChoice, UsageHub } from "../brain/model.ts";
-import { exec } from "../lib/exec.ts";
+import { exec, onPath } from "../lib/exec.ts";
 import type { ThreadGroup } from "./reader.ts";
 
 export interface SendReceipt {
@@ -38,7 +38,10 @@ const quote = (value: string): string => {
   return `"${value}"`;
 };
 
-export const cliPath = (t3Home: string): string => join(t3Home, "bin", process.platform === "win32" ? "t3.cmd" : "t3");
+export const cliPath = (t3Home: string): string => {
+  const own = join(t3Home, "bin", process.platform === "win32" ? "t3.cmd" : "t3");
+  return process.platform === "win32" || existsSync(own) ? own : (onPath(["t3"]) ?? own);
+};
 
 export class T3Control {
   private readonly t3Home: string;
@@ -51,9 +54,10 @@ export class T3Control {
   private cli(args: string[], input = ""): Promise<string> {
     const windows = process.platform === "win32";
     const binary = cliPath(this.t3Home);
+    const env = { ...process.env, T3CODE_HOME: this.t3Home };
     return windows
-      ? exec([binary, ...args].map(quote).join(" "), [], { shell: true, input, timeoutMs: 45_000 })
-      : exec(binary, args, { input, timeoutMs: 45_000 });
+      ? exec([binary, ...args].map(quote).join(" "), [], { shell: true, input, env, timeoutMs: 45_000 })
+      : exec(binary, args, { input, env, timeoutMs: 45_000 });
   }
 
   async send(threadId: string, message: string): Promise<SendReceipt> {

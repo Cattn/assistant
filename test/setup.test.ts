@@ -11,7 +11,6 @@ import { recordScreen, shotScreen } from "../src/media.ts";
 import { Memory } from "../src/memory.ts";
 import { checkSetup } from "../src/setup.ts";
 import { t3Warnings, testedVersion } from "../src/t3/compat.ts";
-import { cliPath } from "../src/t3/control.ts";
 import { T3Reader } from "../src/t3/reader.ts";
 import { fakeDiscord, ownerId, tempDir } from "./helpers.ts";
 
@@ -82,8 +81,14 @@ test("another t3 version or database layout is pointed out", () => {
   const reader = new T3Reader(home);
   mkdirSync(join(home, "userdata"));
   mkdirSync(join(home, "bin"));
-  assert.match(t3Warnings(home, reader).join("\n"), /command isn't at[\s\S]*no database/);
-  writeFileSync(cliPath(home), "");
+  const path = process.env.PATH;
+  process.env.PATH = "";
+  try {
+    assert.match(t3Warnings(home, reader).join("\n"), /command isn't at[\s\S]*no database/);
+  } finally {
+    process.env.PATH = path;
+  }
+  writeFileSync(join(home, "bin", process.platform === "win32" ? "t3.cmd" : "t3"), "");
   const runtime = (serverVersion: string): void => writeFileSync(join(home, "userdata", "server-runtime.json"), JSON.stringify({ serverVersion }));
   runtime(testedVersion);
   const db = new DatabaseSync(reader.file);
@@ -104,7 +109,7 @@ test("another t3 version or database layout is pointed out", () => {
   assert.match(t3Warnings(home, reader).at(-1)!, /Missing: projection_projects\.workspace_root, orchestration_v2_projection_subagents$/);
 });
 
-test("windows-only parts say so elsewhere", async () => {
+test("parts that don't work on a system say so", async () => {
   const real = Object.getOwnPropertyDescriptor(process, "platform")!;
   Object.defineProperty(process, "platform", { ...real, value: "linux" });
   try {
@@ -113,8 +118,8 @@ test("windows-only parts say so elsewhere", async () => {
   } finally {
     Object.defineProperty(process, "platform", real);
   }
-  const fake = `data:text/javascript,Object.defineProperty(process,"platform",{value:"linux"})`;
+  const fake = `data:text/javascript,Object.defineProperty(process,"platform",{value:"darwin"})`;
   const result = spawnSync(process.execPath, ["--import", fake, join(repoRoot, "scripts", "service.ts"), "status"], { encoding: "utf8" });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /only works on Windows/);
+  assert.match(result.stderr, /only works on Windows and Linux/);
 });

@@ -39,7 +39,7 @@ Before anything else, tell the user this in your own words:
 - It's a bot in their Discord server. Behind it is an agent in T3 Code with **full access to this computer**. It can read, change and delete anything they can, and run any command, without asking first.
 - It does what their Discord account says. Whoever gets into that account gets into this computer, so they need 2FA on it.
 - Other people can only talk to a separate, locked down agent, in one public channel. That uses the user's Claude usage too.
-- It's only been tested on Windows, and a T3 Code update can break it.
+- It's made on Windows and also runs on Linux. Nobody has tried macOS. A T3 Code update can break it.
 
 Ask if they want to go on, on this computer. Don't take silence as a yes.
 
@@ -67,7 +67,7 @@ Run `node scripts/setup.ts check`. It exits with 1 while something is missing, t
 | Claude Code | `winget install Anthropic.ClaudeCode` | see [its page](https://claude.com/product/claude-code) |
 | GitHub CLI, optional | `winget install GitHub.cli` | `brew install gh` |
 
-On Linux, use the package manager, but check that it has Node 24. A new program is often only found in a new terminal. If it still isn't found there, the app you run in has to be restarted too. Tell the user they can give you the same prompt afterwards.
+On Linux, use the package manager, but check that it has Node 24. T3 Code doesn't need its desktop app there, a running T3 Code server is enough. On NixOS, read [its notes](compatibility.md#nixos) first, and let the user change their own system config. A new program is often only found in a new terminal. If it still isn't found there, the app you run in has to be restarted too. Tell the user they can give you the same prompt afterwards.
 
 Then the sign-ins. The user does these, since they open a browser:
 
@@ -168,13 +168,13 @@ Run `check` at the end, and show them what's set.
 
 This is where it gets full access. Remind them in one sentence, and only go on after a clear yes to that.
 
-**On Windows**, start it in the background, so it doesn't stop when your session ends:
+**On Windows and Linux**, start it in the background, so it doesn't stop when your session ends:
 
 ```
 npm run service:start
 ```
 
-It prints the last lines of the log. **On macOS and Linux**, the user runs `npm start` in their own terminal and leaves it open.
+It prints the last lines of the log. **On macOS**, the user runs `npm start` in their own terminal and leaves it open.
 
 Then look at the end of `data/assistant.log`. `Logged in as ...` means it works. If there's something else, see [When something fails](#when-something-fails).
 
@@ -196,7 +196,7 @@ Then two quick checks:
 
 ## 9. Keep it running
 
-**On Windows**, ask if it should start by itself when they log in. If yes:
+**On Windows and Linux**, ask if it should start by itself when they log in. If yes:
 
 ```
 npm run service:install
@@ -204,7 +204,9 @@ npm run service:install
 
 It restarts the bot. If Windows says access is denied, have the user run it once in a terminal opened as administrator. If they don't want it, they run `npm run service:start` after each reboot.
 
-**On macOS and Linux**, there's no ready-made service. `npm start` has to stay open, or they set up launchd or systemd themselves.
+On Linux, it stops when they log out. If it says so, ask if it should stay on, and run `loginctl enable-linger` if yes.
+
+**On macOS**, there's no ready-made service. `npm start` has to stay open, or they set up launchd themselves.
 
 Last, tell them:
 
@@ -222,11 +224,11 @@ Look at the end of `data/assistant.log`, and run `check`. Fix the cause, then st
 |---|---|
 | `Discord rejected DISCORD_TOKEN` | the token is wrong or was reset. Do [the token part](#the-token) again |
 | `Turn on Message Content Intent` | that's [Step 4](#4-the-discord-application), point 3. They have to save the changes |
-| `Another copy of the assistant is already running` | it's already on. On Windows, `npm run service:stop` stops it |
+| `Another copy of the assistant is already running` | it's already on. On Windows and Linux, `npm run service:stop` stops it |
 | `Couldn't open the local API` | something else uses the port. Set `API_PORT` to another number, like 47831 |
-| `T3 Code's command isn't at ...` | open the T3 Code desktop app once. In its settings, **About** has the `t3` command |
+| `T3 Code's command isn't at ...` | open the T3 Code desktop app once. In its settings, **About** has the `t3` command. On Linux, having `t3` on `PATH` is enough |
 | `T3 Code changed its database layout` | the bot doesn't work with this T3 Code version yet |
-| `Couldn't log in to Discord` | usually no internet. On Windows it tries again every 15 seconds |
+| `Couldn't log in to Discord` | usually no internet. The background service tries again every 15 seconds |
 | `Brain delivery failed: ...` | T3 Code is closed, or doesn't have the provider in `BRAIN_DEFAULT`. `check` tells you which |
 | the bot is online but doesn't answer | `/setup` hasn't been run, the message was in another channel, or `OWNER_ID` isn't their ID |
 | the guest reacts with ⚠️ | run `claude auth status`. The guest signs in with `GUEST_CLAUDE_HOME` |
