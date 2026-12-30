@@ -8,6 +8,7 @@ import { clock } from "../lib/time.ts";
 import type { SendReceipt, T3Control } from "../t3/control.ts";
 import { isBusy, type T3Reader, type ThreadInfo } from "../t3/reader.ts";
 import type { Pick as ModelPick } from "./model.ts";
+import { BrainTitles, titleFor } from "./titles.ts";
 import { Watchdog } from "./watchdog.ts";
 
 const debounce: Record<InboxKind, number> = { message: 3_000, reaction: 5_000, event: 2_000, talk: 4_000 };
@@ -31,6 +32,15 @@ const cutNote = (minutes: number): string => [
 ].join("\n");
 const leftNote = "(added by code: the bot's own watchdog stopped your last turn because it got stuck twice in a row. that wasn't the owner. they've been told, so leave that job alone unless they ask for it again.)";
 
+const failedNote = {
+  hidden: "that turn died on me (t3 marked it failed). the thread in t3 has the error, say it again and i'll retry",
+  public: "something went wrong on my end, so that one didn't work. say it again and i'll retry",
+};
+const downNote = {
+  hidden: "can't reach t3 code right now, is it open? i've got your message and i'll pick it up when it's back",
+  public: "can't answer right now. i've got your message and i'll get to it when i can",
+};
+
 interface Limited {
   runId: string;
   threadId: string;
@@ -53,8 +63,8 @@ export interface OwnerBrainDeps {
   config: Pick<Config, "homeDir" | "brain">;
   store: Store;
   chat: Chat;
-  reader: Pick<T3Reader, "projects" | "thread" | "activeRun" | "runForMessage" | "whereSentRunWent" | "runStatus" | "finalText" | "usageLimit" | "runAfter" | "activity">;
-  control: Pick<T3Control, "send" | "sendFresh" | "start" | "addProject" | "steer" | "setModel" | "setFullAccess" | "keepOpen" | "interrupt" | "forceStop">;
+  reader: Pick<T3Reader, "projects" | "thread" | "activeRun" | "runForMessage" | "whereSentRunWent" | "runStatus" | "finalText" | "usageLimit" | "runAfter" | "activity" | "groupOf">;
+  control: Pick<T3Control, "send" | "sendFresh" | "start" | "addProject" | "steer" | "setModel" | "setFullAccess" | "keepOpen" | "interrupt" | "forceStop" | "rename" | "renameGroup">;
   pickModel: (current: ModelPick["use"]) => Promise<ModelPick>;
   bootstrap: () => string;
   afterTurn: () => Promise<void>;
@@ -69,6 +79,7 @@ const samePath = (a: string, b: string): boolean => {
 export class OwnerBrain {
   private readonly deps: OwnerBrainDeps;
   private readonly watchdog: Watchdog;
+  private readonly titles: BrainTitles;
   private flushing = false;
   private retryAt = 0;
   private failures = 0;
@@ -82,6 +93,7 @@ export class OwnerBrain {
     this.deps = deps;
     const { store, reader, control, config, log } = deps;
     this.watchdog = new Watchdog({ store, reader, control, log, limitMs: config.brain.stuckMinutes * 60_000 });
+    this.titles = new BrainTitles({ store, reader, control, log });
   }
 
   get threadId(): string | null {
@@ -113,6 +125,7 @@ export class OwnerBrain {
   }
 
   async tick(now = Date.now()): Promise<void> {
+    void this.titles.tick(now);
     if (this.flushing) return;
     this.flushing = true;
     this.watchdog.tick(now);
@@ -142,12 +155,13 @@ export class OwnerBrain {
     this.failures += 1;
     this.retryAt = now + Math.min(120_000, 5_000 * 2 ** Math.min(this.failures, 5));
     this.deps.log(`Brain delivery failed: ${errorText(error)}`);
-    const waiting = this.deps.store.pendingInbox().some((item) => item.kind === "message");
+    const waiting = this.deps.store.pendingInbox().find((item) => item.kind === "message" && item.target !== "none");
     if (waiting && this.failures >= 2 && !this.warnedDown) {
       this.warnedDown = true;
+      const channel = waiting.target as Channel;
       await this.deps.chat
-        .send("private", { text: "can't reach t3 code right now, is it open? i've got your message and i'll pick it up when it's back" })
-        .catch(() => undefined);
+        .send(channel, { text: downNote[channel === "public" ? "public" : "hidden"], replyTo: waiting.reply_to })
+        .catch((sendError) => this.deps.log(`Couldn't post that T3 is down: ${errorText(sendError)}`));
     }
   }
 
@@ -245,7 +259,7 @@ export class OwnerBrain {
     if (cut) await this.recover(turn);
     else if (turn.target !== "none") {
       if (status === "completed") await this.postFinal(turn, turn.target);
-      else if (status === "failed") await this.deps.chat.send("private", { text: "that turn died on me (t3 marked it failed). the thread in t3 has the error, say it again and i'll retry", replyTo: turn.target === "private" ? turn.reply_to : null });
+      else if (status === "failed") await this.tell(turn, failedNote[turn.target === "public" ? "public" : "hidden"]);
     }
     await this.deps.afterTurn().catch((error) => this.deps.log(`After-turn work failed: ${errorText(error)}`));
     const wrapUpWaiting = this.deps.store.pendingInbox().some((item) => item.body === wrapUp || (item.target === "none" && item.source?.type === "retry"));
@@ -279,7 +293,7 @@ export class OwnerBrain {
 
   private async tell(turn: Turn, text: string): Promise<void> {
     const channel = turn.target === "none" ? "private" : turn.target;
-    await this.deps.chat.send(channel, { text, replyTo: turn.reply_to }).catch((error) => this.deps.log(`Couldn't post about a stuck turn: ${errorText(error)}`));
+    await this.deps.chat.send(channel, { text, replyTo: turn.reply_to }).catch((error) => this.deps.log(`Couldn't post about a turn that went wrong: ${errorText(error)}`));
   }
 
   private async postFinal(turn: Turn, channel: Channel): Promise<void> {
@@ -375,7 +389,7 @@ export class OwnerBrain {
     const choice = brain[pick.use] ?? brain.default;
     const started = await this.deps.control.start({
       project: project.id,
-      title: "Assistant",
+      title: titleFor(Date.now()),
       message: this.deps.bootstrap(),
       choice,
     });
@@ -384,6 +398,7 @@ export class OwnerBrain {
     this.deps.store.set("brain.wrapping", null);
     this.deps.store.set("brain.needsFresh", null);
     this.modelCheckedAt = Date.now();
+    this.titles.check();
     await this.deps.control.setFullAccess(started.threadId);
     await this.deps.control.keepOpen(started.threadId).catch((error) => this.deps.log(`Couldn't turn off auto-settle: ${errorText(error)}`));
     this.deps.log(`Started brain thread ${started.threadId} on ${choice.model}: ${pick.reason}`);
@@ -404,7 +419,10 @@ export class OwnerBrain {
     this.deps.log(`Cleared the brain's context, now on ${choice.model}: ${pick.reason}`);
     for (let attempt = 0; attempt < 40; attempt++) {
       const runId = this.deps.reader.runForMessage(messageId);
-      if (runId) return this.deps.store.addTurn({ run_id: runId, thread_id: thread.threadId, target: "none", reply_to: null });
+      if (runId) {
+        this.titles.check();
+        return this.deps.store.addTurn({ run_id: runId, thread_id: thread.threadId, target: "none", reply_to: null });
+      }
       await new Promise((done) => setTimeout(done, 250));
     }
     throw new Error("T3 Code didn't start the refreshed session.");

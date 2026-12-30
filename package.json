@@ -10,6 +10,8 @@
   },
   "scripts": {
     "start": "node src/main.ts",
+    "setup:check": "node scripts/setup.ts check",
+    "setup:suggest": "node scripts/setup.ts suggest",
     "service:install": "node scripts/service.ts install",
     "service:start": "node scripts/service.ts start",
     "service:stop": "node scripts/service.ts stop",

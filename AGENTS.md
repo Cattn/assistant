@@ -9,16 +9,19 @@ This is the code for a Discord assistant. If you were started here to work on th
 | `src/main.ts` | wiring only |
 | `src/config.ts` | every setting, read once from `.env` |
 | `src/db.ts` | the only file with SQL for our own database |
-| `src/brain/` | main brain delivery, model choice, guest agent and its queue, thread watcher, custom watchers, message formatting, `owner-messages.ts` for the owner's messages and edits in the inbox, `watchdog.ts` for stuck turns |
+| `src/brain/` | main brain delivery, model choice, guest agent and its queue, thread watcher, custom watchers, message formatting, `owner-messages.ts` for the owner's messages and edits in the inbox, `watchdog.ts` for stuck turns, `titles.ts` for the date in the thread's and group's name |
 | `src/watch-host.ts` | wraps each custom watcher so it dies with the daemon. It has to stay detached, or Windows kills it before it can clean up |
-| `src/t3/` | the only files that touch T3 Code: `reader.ts` reads its database, `control.ts` writes through its CLI and socket, `compat.ts` has the tested version and warns when T3 changed |
+| `src/t3/` | the only files that touch T3 Code: `reader.ts` reads its database, `control.ts` writes through its CLI and socket, `compat.ts` has the tested version and warns when T3 changed, `settings.ts` reads a few named settings |
 | `src/discord/` | the only files that import discord.js. `intake.ts` handles live and missed messages, `layout.ts` puts files between text |
 | `src/commands.ts` | everything the brain can run through `asst.mjs` |
 | `src/setup.ts` | checks at startup for what has to be installed |
 | `src/upload.ts` | the optional upload to the owner's server. When it isn't set up, the assistant's rules and command list don't mention it |
 | `src/memory.ts` | home folder setup and memory rules |
 | `home-template/` | the assistant's rules, starter memory and an empty `OWNER.md`. A line starting with `{{if name}}` is only kept when that value is set |
-| `scripts/` | the Windows background service |
+| `src/suggest.ts` | picks settings from how someone uses T3 Code, for `npm run setup:suggest` |
+| `src/env-file.ts` | the only code that writes `.env` |
+| `scripts/` | the Windows background service, and `setup.ts` with the setup commands |
+| `docs/` | everything the README is too short for. `agent-setup.md` is for agents that set this up with a new user |
 
 ## Rules that keep it safe
 
@@ -39,6 +42,7 @@ This is the code for a Discord assistant. If you were started here to work on th
 - Every incoming Discord message goes through `Intake`. Saving a message and queueing it for the brain happen in one transaction, and the saved ID is what stops it being handled twice. Only catch-up moves `channel.<name>.seen`, never live messages or the bot's own posts.
 - `OWNER.md` in the home folder is the owner's. Never overwrite it, and keep `home-template/AGENTS.md` saying that its safety rules win.
 - Upload never replaces a file on the server, checks the copy, and only runs when the owner asks.
+- The setup commands never print a secret, and `setup:suggest` only shows counts and settings, never titles or messages. T3's settings file has keys in it, so read named fields only.
 - Open T3's database per read and close it. Never write to it.
 - Everyone in the server sees the bot's status. It only ever shows Claude's two usage numbers.
 
@@ -46,5 +50,6 @@ This is the code for a Discord assistant. If you were started here to work on th
 
 - `npm test` and `npm run typecheck` must pass.
 - When a memory rule changes, update both `home-template/AGENTS.md` and `src/memory.ts`.
-- When you've tested with a newer T3 Code, update the version in `src/t3/compat.ts` and the README.
+- When you've tested with a newer T3 Code, update the version in `src/t3/compat.ts` and `docs/compatibility.md`.
+- Keep the README short. Details go in `docs/`, each in one place. When a setup step changes, change `docs/agent-setup.md` too.
 - `npm run service:restart` applies changes to the running bot.

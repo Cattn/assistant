@@ -67,3 +67,25 @@ test("a subagent out of usage says when it's back", () => {
   s.item("child", "c1", "error", 3, { failure: { class: "usage_limit", resetAt: at(300) } });
   assert.equal(new T3Reader(s.home).activity("r1").usageBackAt, Date.parse(at(300)));
 });
+
+test("a group is read with every thread in it, icon included, the asked one first", () => {
+  const home = tempDir();
+  mkdirSync(join(home, "userdata"));
+  const reader = new T3Reader(home);
+  const db = new DatabaseSync(reader.file);
+  db.exec("CREATE TABLE orchestration_v2_projection_threads (thread_id, archived_at, deleted_at, payload_json)");
+  const group = { id: "g1", name: "Assistant", icon: { kind: "emoji", emoji: "x" } };
+  const add = (id: string, payload: object, archived: string | null = null, deleted: string | null = null): void =>
+    void db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?)").run(id, archived, deleted, JSON.stringify(payload));
+  add("a", { group });
+  add("main", { group });
+  add("old", { group }, at(1));
+  add("gone", { group }, null, at(1));
+  add("other", { group: { ...group, id: "g2" } });
+  add("alone", { group: null });
+  add("plain", {});
+  db.close();
+  assert.deepEqual(reader.groupOf("main"), ["main", "a", "old"].map((threadId) => ({ threadId, group })));
+  assert.deepEqual(reader.groupOf("alone"), []);
+  assert.deepEqual(reader.groupOf("plain"), []);
+});

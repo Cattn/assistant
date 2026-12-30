@@ -3,6 +3,8 @@ import { test } from "node:test";
 import type { Pick } from "../src/brain/model.ts";
 import { OwnerBrain } from "../src/brain/owner.ts";
 import { Store } from "../src/db.ts";
+import { localDate } from "../src/lib/time.ts";
+import type { ThreadGroup } from "../src/t3/reader.ts";
 import { FakeChat, thread } from "./helpers.ts";
 
 const setup = ({ spare = true } = {}) => {
@@ -17,6 +19,8 @@ const setup = ({ spare = true } = {}) => {
   let hasProject = false;
   let lateSteer = false;
   const stop = { works: true, forceWorks: true };
+  const logs: string[] = [];
+  const titles = { title: "a thread", group: [] as { threadId: string; group: ThreadGroup }[], fail: false, hang: false, renamed: [] as unknown[] };
   const hooks = { sending: (): void => undefined };
   const moved = new Map<string, string>();
   let model = { provider: "a", model: "opus" };
@@ -29,9 +33,10 @@ const setup = ({ spare = true } = {}) => {
       if (quiet.broken) throw new Error("no such column");
       return { at: quiet.at, usageBackAt: quiet.usageBackAt };
     },
+    groupOf: () => titles.group,
     projects: () => (hasProject ? [{ id: "p", title: "Assistant", root: "C:\\home\\" }] : []),
     runForMessage: () => active,
-    thread: (id: string) => thread({ threadId: id, ...model, state: active ? "working" : "done", updatedAt: new Date(0).toISOString() }),
+    thread: (id: string) => thread({ threadId: id, title: titles.title, ...model, state: active ? "working" : "done", updatedAt: new Date(0).toISOString() }),
     activeRun: () => active,
     whereSentRunWent: (id: string) => moved.get(id) ?? null,
     runStatus: (id: string) => runs.get(id) ?? null,
@@ -49,7 +54,8 @@ const setup = ({ spare = true } = {}) => {
       if (!active) active = runId;
       return { runId, delivery: runs.get(runId)! };
     },
-    async start(options: { choice: { model: string } }) {
+    async start(options: { title: string; choice: { model: string } }) {
+      titles.title = options.title;
       const runId = `boot${next++}`;
       calls.push("start", `model:${options.choice.model}`);
       runs.set(runId, "running");
@@ -69,6 +75,17 @@ const setup = ({ spare = true } = {}) => {
       calls.push("full-access");
     },
     async keepOpen() {},
+    async rename(id: string, title: string) {
+      titles.renamed.push([id, title]);
+      if (titles.hang) await new Promise(() => undefined);
+      if (titles.fail) throw new Error("t3 said no");
+      titles.title = title;
+    },
+    async renameGroup(id: string, from: ThreadGroup, name: string) {
+      titles.renamed.push([id, { ...from, name }]);
+      if (titles.fail) throw new Error("t3 said no");
+      titles.group = titles.group.map((entry) => (entry.threadId === id ? { threadId: id, group: { ...from, name } } : entry));
+    },
     async interrupt(_thread: string, runId: string) {
       calls.push(`interrupt:${runId}`);
       if (stop.works) complete("", "interrupted");
@@ -91,7 +108,7 @@ const setup = ({ spare = true } = {}) => {
   };
   const brain = new OwnerBrain({
     config: { homeDir: "c:/home", brain: { default: { provider: "a", model: "opus", options: [] }, spare: spare ? { provider: "b", model: "astra", options: [] } : null, spareWhenBehind: 20, usageHub: undefined, rotateHours: 24, rotateIdleMinutes: 45, stuckMinutes: 45 } },
-    store, chat, reader, control, pickModel: async () => pick, bootstrap: () => "boot", afterTurn: async () => undefined, log: () => undefined,
+    store, chat, reader, control, pickModel: async () => pick, bootstrap: () => "boot", afterTurn: async () => undefined, log: (line) => logs.push(line),
   });
   const complete = (text: string, status = "completed") => {
     finals.set(active!, text);
@@ -129,7 +146,7 @@ const setup = ({ spare = true } = {}) => {
   const pass = async (minutes: number) => {
     for (let i = 0; i < minutes * 3; i++) await tick(20_000);
   };
-  return { quiet, stop, pass, hooks, limit, resume, now: () => clock, rerun, setLateSteer: (value: boolean) => (lateSteer = value), store, chat, brain, calls, complete, tick, boot, setDown: (value: boolean) => (down = value), active: () => active, setModel: (provider: string, name: string) => (model = { provider, model: name }), setPick: (use: Pick["use"]) => (pick = { use, urgent: false, reason: "" }) };
+  return { titles, logs, quiet, stop, pass, hooks, limit, resume, now: () => clock, rerun, setLateSteer: (value: boolean) => (lateSteer = value), store, chat, brain, calls, complete, tick, boot, setDown: (value: boolean) => (down = value), active: () => active, setModel: (provider: string, name: string) => (model = { provider, model: name }), setPick: (use: Pick["use"]) => (pick = { use, urgent: false, reason: "" }) };
 };
 
 test("first message starts a full access session and waits for it before delivering", async () => {
@@ -245,15 +262,66 @@ test("nothing is lost while t3 is down, and they're told once", async () => {
   assert.ok(s.calls.includes("send:hello?"));
 });
 
-test("a failed turn is reported", async () => {
-  const s = setup();
-  await s.boot();
-  s.brain.enqueue("message", "private", "hello", "m1");
-  await s.tick();
-  s.complete("", "failed");
-  await s.tick();
-  assert.match(s.chat.sent[0]!.message.text!, /died/);
-});
+const refuse = (chat: FakeChat): string[] => {
+  const tried: string[] = [];
+  chat.send = async (channel) => {
+    tried.push(channel);
+    throw new Error("no access");
+  };
+  return tried;
+};
+
+for (const channel of ["private", "secret", "public"] as const) {
+  const about = channel === "public" ? /^(?!.*(t3|thread|turn)).*went wrong/i : /died on me.*t3/;
+  const down = channel === "public" ? /^(?!.*t3).*can't answer right now/i : /can't reach t3/;
+
+  test(`a failed turn from ${channel} is reported there, as a reply`, async () => {
+    const s = setup();
+    await s.boot();
+    s.brain.enqueue("message", channel, "hello", "m1");
+    await s.tick();
+    s.complete("", "failed");
+    await s.tick();
+    assert.deepEqual(s.chat.sent.map((entry) => [entry.channel, entry.message.replyTo]), [[channel, "m1"]]);
+    assert.match(s.chat.sent[0]!.message.text!, about);
+  });
+
+  test(`a failed turn from ${channel} that can't be reported there is only logged`, async () => {
+    const s = setup();
+    await s.boot();
+    s.brain.enqueue("message", channel, "hello", "m1");
+    await s.tick();
+    s.complete("", "failed");
+    const tried = refuse(s.chat);
+    await s.tick();
+    await s.tick();
+    assert.deepEqual(tried, [channel]);
+    assert.ok(s.logs.some((line) => line.includes("no access")));
+  });
+
+  test(`t3 being down is said in ${channel} when the oldest message waits there`, async () => {
+    const s = setup();
+    await s.boot();
+    s.setDown(true);
+    s.brain.enqueue("event", "private", "a report");
+    s.brain.enqueue("message", channel, "hello?", "m1");
+    s.brain.enqueue("message", channel === "private" ? "secret" : "private", "and this", "m2");
+    for (let i = 0; i < 5; i++) await s.tick(200_000);
+    assert.deepEqual(s.chat.sent.map((entry) => [entry.channel, entry.message.replyTo]), [[channel, "m1"]]);
+    assert.match(s.chat.sent[0]!.message.text!, down);
+  });
+
+  test(`t3 being down is only logged when ${channel} can't be posted in`, async () => {
+    const s = setup();
+    await s.boot();
+    s.setDown(true);
+    s.brain.enqueue("message", channel, "hello?", "m1");
+    const tried = refuse(s.chat);
+    for (let i = 0; i < 5; i++) await s.tick(200_000);
+    assert.deepEqual(tried, [channel]);
+    assert.ok(s.logs.some((line) => line.includes("no access")));
+  });
+}
 
 test("fresh saves memory, then clears context in the same thread", async () => {
   const s = setup();
@@ -660,4 +728,91 @@ test("a final message can place files between its text", async () => {
   assert.equal(message.text, "before\n\nafter");
   assert.deepEqual(message.parts?.map((part) => Object.keys(part)[0]), ["text", "file", "text"]);
   assert.equal(message.files!.length, 1);
+});
+
+const today = (): string => `Assistant ${localDate()}`;
+const settle = (): Promise<void> => new Promise((done) => setTimeout(done, 5));
+const old = { id: "g1", name: "Assistant 2026-01-02", icon: { kind: "lucide", name: "star", color: "red" } };
+
+const running = async (title: string, group: { threadId: string; group: ThreadGroup }[] = [], startedAt = Date.now()) => {
+  const s = setup();
+  s.store.set("brain.thread", "main");
+  s.store.set("brain.startedAt", String(startedAt));
+  Object.assign(s.titles, { title, group });
+  await s.tick();
+  await settle();
+  return s;
+};
+
+test("a new thread gets today's date and nothing to rename", async () => {
+  const s = setup();
+  await s.boot();
+  await settle();
+  assert.equal(s.titles.title, today());
+  assert.deepEqual(s.titles.renamed, []);
+});
+
+test("clearing the context puts today's date on the thread and its group", async () => {
+  const s = await running("Assistant 2026-01-02", [{ threadId: "main", group: old }], new Date(2026, 0, 2, 12).getTime());
+  assert.deepEqual(s.titles.renamed, []);
+  await s.brain.startFresh();
+  await s.tick();
+  s.complete("NO_REPLY");
+  await s.tick();
+  s.brain.enqueue("message", "private", "hi", "m1");
+  await s.tick();
+  await s.tick();
+  await settle();
+  assert.ok(s.calls.some((call) => call.startsWith("fresh:main")));
+  assert.deepEqual(s.titles.renamed, [["main", today()], ["main", { ...old, name: today() }]]);
+});
+
+test("an old date is fixed at startup, once, by when the context was last cleared", async () => {
+  const s = await running("Assistant 2026-01-02", [], new Date(2026, 4, 6, 0, 30).getTime());
+  assert.deepEqual(s.titles.renamed, [["main", "Assistant 2026-05-06"]]);
+  await s.pass(60);
+  assert.equal(s.titles.renamed.length, 1);
+  assert.deepEqual((await running("Assistant")).titles.renamed, [["main", today()]]);
+});
+
+test("a title or group name the owner picked is left alone, each by itself", async () => {
+  const mine = await running("My helper", [{ threadId: "main", group: old }, { threadId: "job", group: old }]);
+  assert.deepEqual(mine.titles.renamed, [["main", { ...old, name: today() }], ["job", { ...old, name: today() }]]);
+  const group = { id: "g1", name: "Assistant stuff" };
+  const named = await running("Assistant 2026-01-02", [{ threadId: "main", group }, { threadId: "job", group: old }]);
+  assert.deepEqual(named.titles.renamed, [["main", today()]]);
+});
+
+test("a rename that fails is logged once, retried a little and never stops a turn", async () => {
+  const s = setup();
+  s.store.set("brain.thread", "main");
+  s.store.set("brain.startedAt", String(Date.now()));
+  Object.assign(s.titles, { title: "Assistant 2026-01-02", fail: true, group: Array.from({ length: 9 }, (_, index) => ({ threadId: `t${index}`, group: old })) });
+  s.brain.enqueue("message", "private", "hello", "m1");
+  await s.tick();
+  assert.ok(s.calls.includes("send:hello"));
+  s.complete("hi");
+  for (let i = 0; i < 200; i++) {
+    await s.tick(60_000);
+    if (i % 10 === 0) await settle();
+  }
+  assert.equal(s.chat.sent[0]!.message.text, "hi");
+  assert.equal(s.logs.filter((line) => line.includes("t3 said no")).length, 1);
+  assert.ok(s.titles.renamed.length <= 9);
+});
+
+test("a rename that hangs doesn't hold up anything", async () => {
+  const s = await running("Assistant 2026-01-02");
+  s.titles.hang = true;
+  s.titles.title = "Assistant 2026-01-03";
+  await s.brain.startFresh();
+  await s.tick();
+  s.complete("NO_REPLY");
+  await s.tick();
+  s.brain.enqueue("message", "private", "still here", "m1");
+  await s.tick();
+  s.complete("NO_REPLY");
+  await s.tick();
+  await s.tick();
+  assert.ok(s.calls.includes("send:still here"));
 });

@@ -28,6 +28,8 @@ const upload = uploadTarget(...uploadParts);
 
 const optionalChoice = (value: string | undefined): ModelChoice | null => (value ? parseChoice(value) : null);
 
+export const defaults = { brain: "claudeAgent:claude-opus-5-6:effort=medium", guest: "claude-opus-5-6" };
+
 export const config = {
   discordToken: text("DISCORD_TOKEN"),
   ownerId: text("OWNER_ID") ?? "",
@@ -37,7 +39,7 @@ export const config = {
   apiPort: number("API_PORT", 47830),
   t3Home: path("T3CODE_HOME", "~/.t3"),
   brain: {
-    default: parseChoice(text("BRAIN_DEFAULT") ?? "claudeAgent:claude-opus-5-6:effort=medium"),
+    default: parseChoice(text("BRAIN_DEFAULT") ?? defaults.brain),
     spare: optionalChoice(text("BRAIN_SPARE")),
     spareWhenBehind: number("BRAIN_SPARE_WHEN_BEHIND", 20),
     usageHub: text("USAGE_HUB"),
@@ -46,7 +48,7 @@ export const config = {
     stuckMinutes: number("BRAIN_STUCK_MINUTES", 45),
   },
   guest: {
-    model: text("GUEST_MODEL") ?? "claude-opus-5-6",
+    model: text("GUEST_MODEL") ?? defaults.guest,
     claudeHome: path("GUEST_CLAUDE_HOME", "~/.claude"),
     perPersonPer10Min: number("GUEST_PER_PERSON_PER_10_MIN", 15),
     perHour: number("GUEST_PER_HOUR", 80),

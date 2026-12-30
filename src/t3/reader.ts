@@ -23,11 +23,69 @@ export interface ThreadInfo {
   prs: { url: string; state: string }[];
 }
 
+export interface ThreadGroup {
+  id: string;
+  name: string;
+  icon?: unknown;
+}
+
 export interface ProjectInfo {
   id: string;
   title: string;
   root: string;
 }
+
+export interface ModelUse {
+  provider: string;
+  model: string;
+  effort: string | null;
+  turns: number;
+}
+
+export interface T3Use {
+  turns: number;
+  threads: number;
+  projects: number;
+  days: number;
+  startedByUser: number;
+  threadsAtOnce: number;
+  projectsAtOnce: number;
+  models: ModelUse[];
+}
+
+interface UseRow {
+  thread_id: string;
+  project_id: string;
+  status: string;
+  requested_at: string;
+  completed_at: string | null;
+  provider: string | null;
+  model: string | null;
+  options: string | null;
+}
+
+const effortOf = (options: string | null): string | null => {
+  const list = JSON.parse(options ?? "[]") as unknown;
+  const found = Array.isArray(list) ? (list as { id?: string; value?: unknown }[]).find((option) => /^(reasoningE|e)ffort$/.test(option.id ?? "")) : undefined;
+  return typeof found?.value === "string" ? found.value : null;
+};
+
+const mostAtOnce = (rows: UseRow[], key: (row: UseRow) => string): number => {
+  const changes = rows.flatMap((row) => {
+    const end = row.completed_at ? Date.parse(row.completed_at) : busy.has(row.status) ? Number.POSITIVE_INFINITY : Number.NaN;
+    const start = Date.parse(row.requested_at);
+    return end > start ? [{ at: start, by: 1, key: key(row) }, { at: end, by: -1, key: key(row) }] : [];
+  }).sort((a, b) => a.at - b.at || a.by - b.by);
+  const open = new Map<string, number>();
+  let most = 0;
+  for (const change of changes) {
+    const count = (open.get(change.key) ?? 0) + change.by;
+    if (count > 0) open.set(change.key, count);
+    else open.delete(change.key);
+    most = Math.max(most, open.size);
+  }
+  return most;
+};
 
 const busy = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 
@@ -119,13 +177,19 @@ export class T3Reader {
   }
 
   missingColumns(): string[] {
-    return this.use((db) => Object.entries(neededColumns).flatMap(([table, columns]) => {
+    return this.read((db) => Object.entries(neededColumns).flatMap(([table, columns]) => {
       const found = new Set(db.prepare("SELECT name FROM pragma_table_info(?)").all(table).map((row) => row.name));
       return found.size ? columns.filter((column) => !found.has(column)).map((column) => `${table}.${column}`) : [table];
     }));
   }
 
-  private use<T>(read: (db: DatabaseSync) => T): T {
+  async isRunning(): Promise<boolean> {
+    if (!existsSync(this.runtimeFile)) return false;
+    const { origin } = JSON.parse(readFileSync(this.runtimeFile, "utf8")) as { origin: string };
+    return fetch(origin, { signal: AbortSignal.timeout(5_000) }).then(() => true, () => false);
+  }
+
+  private read<T>(read: (db: DatabaseSync) => T): T {
     let db: DatabaseSync | null = null;
     try {
       db = new DatabaseSync(this.file, { readOnly: true });
@@ -140,14 +204,44 @@ export class T3Reader {
     }
   }
 
+  use(since: number): T3Use {
+    return this.read((db) => {
+      const from = new Date(since).toISOString();
+      const rows = db.prepare(`SELECT r.thread_id, t.project_id, r.status, r.requested_at, r.completed_at,
+          json_extract(r.payload_json, '$.modelSelection.instanceId') AS provider,
+          json_extract(r.payload_json, '$.modelSelection.model') AS model,
+          json_extract(r.payload_json, '$.modelSelection.options') AS options
+        FROM orchestration_v2_projection_runs r JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+        WHERE r.requested_at >= ? AND r.status <> 'cancelled'
+          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'`).all(from) as unknown as UseRow[];
+      const started = db.prepare(`SELECT count(*) AS count FROM orchestration_v2_projection_threads
+        WHERE created_at >= ? AND json_extract(payload_json, '$.createdBy') = 'user'
+          AND json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'`).get(from);
+      const models = Object.values(Object.groupBy(rows.filter((row) => row.provider && row.model), (row) => `${row.provider}\n${row.model}`)).map((group): ModelUse => {
+        const efforts = Object.entries(Object.groupBy(group!, (row) => effortOf(row.options) ?? "")).sort((a, b) => b[1]!.length - a[1]!.length);
+        return { provider: group![0]!.provider!, model: group![0]!.model!, effort: efforts[0]![0] || null, turns: group!.length };
+      });
+      return {
+        turns: rows.length,
+        threads: new Set(rows.map((row) => row.thread_id)).size,
+        projects: new Set(rows.map((row) => row.project_id)).size,
+        days: new Set(rows.map((row) => new Date(row.requested_at).toDateString())).size,
+        startedByUser: Number(started?.count ?? 0),
+        threadsAtOnce: mostAtOnce(rows, (row) => row.thread_id),
+        projectsAtOnce: mostAtOnce(rows, (row) => row.project_id),
+        models: models.sort((a, b) => b.turns - a.turns),
+      };
+    });
+  }
+
   projects(): ProjectInfo[] {
-    return this.use((db) =>
+    return this.read((db) =>
       db.prepare("SELECT project_id AS id, title, workspace_root AS root FROM projection_projects WHERE deleted_at IS NULL AND archived_at IS NULL")
         .all().map((row) => ({ ...row }) as unknown as ProjectInfo));
   }
 
   threads(since: number): ThreadInfo[] {
-    return this.use((db) =>
+    return this.read((db) =>
       (db.prepare(`${threadSelect}
         WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.updated_at >= ?
           AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
@@ -155,14 +249,23 @@ export class T3Reader {
   }
 
   thread(threadId: string): ThreadInfo | null {
-    return this.use((db) => {
+    return this.read((db) => {
       const row = db.prepare(`${threadSelect} WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.thread_id = ?`).get(threadId) as unknown as ThreadRow | undefined;
       return row ? toThread(row) : null;
     });
   }
 
+  groupOf(threadId: string): { threadId: string; group: ThreadGroup }[] {
+    return this.read((db) =>
+      db.prepare(`SELECT t.thread_id, json_extract(t.payload_json, '$.group') AS thread_group FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL AND json_extract(t.payload_json, '$.group.id') = (
+          SELECT json_extract(payload_json, '$.group.id') FROM orchestration_v2_projection_threads WHERE thread_id = ?)
+        ORDER BY t.thread_id <> ?`).all(threadId, threadId)
+        .map((row) => ({ threadId: String(row.thread_id), group: JSON.parse(String(row.thread_group)) as ThreadGroup })));
+  }
+
   activeRun(threadId: string): string | null {
-    return this.use((db) => {
+    return this.read((db) => {
       const row = db.prepare(`SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ?
         AND status IN ('preparing', 'starting', 'running', 'waiting') ORDER BY ordinal DESC LIMIT 1`).get(threadId);
       return (row?.run_id as string | undefined) ?? null;
@@ -170,21 +273,21 @@ export class T3Reader {
   }
 
   runForMessage(messageId: string): string | null {
-    return this.use((db) => (db.prepare("SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ?").get(messageId)?.run_id as string | undefined) ?? null);
+    return this.read((db) => (db.prepare("SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ?").get(messageId)?.run_id as string | undefined) ?? null);
   }
 
   whereSentRunWent(runId: string): string | null {
-    return this.use((db) => (db.prepare(`SELECT m.run_id FROM orchestration_v2_projection_runs r
+    return this.read((db) => (db.prepare(`SELECT m.run_id FROM orchestration_v2_projection_runs r
       JOIN orchestration_v2_projection_messages m ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
       WHERE r.run_id = ?`).get(runId)?.run_id as string | undefined) ?? null);
   }
 
   runStatus(runId: string): string | null {
-    return this.use((db) => (db.prepare("SELECT status FROM orchestration_v2_projection_runs WHERE run_id = ?").get(runId)?.status as string | undefined) ?? null);
+    return this.read((db) => (db.prepare("SELECT status FROM orchestration_v2_projection_runs WHERE run_id = ?").get(runId)?.status as string | undefined) ?? null);
   }
 
   usageLimit(runId: string): { resetsAt: number | null } | null {
-    return this.use((db) => {
+    return this.read((db) => {
       const row = db.prepare(`SELECT json_extract(payload_json, '$.failure.resetAt') AS resetAt FROM orchestration_v2_projection_turn_items
         WHERE run_id = ? AND type = 'error' AND json_extract(payload_json, '$.failure.class') = 'usage_limit' ORDER BY updated_at DESC LIMIT 1`).get(runId);
       if (!row) return null;
@@ -194,7 +297,7 @@ export class T3Reader {
   }
 
   activity(runId: string): { at: number; usageBackAt: number | null } {
-    return this.use((db) => {
+    return this.read((db) => {
       const row = db.prepare(`WITH RECURSIVE
         run(run_id, thread_id, requested_at) AS (SELECT run_id, thread_id, requested_at FROM orchestration_v2_projection_runs WHERE run_id = ?),
         helpers(thread_id, updated_at) AS (
@@ -222,7 +325,7 @@ export class T3Reader {
   }
 
   runAfter(runId: string): { runId: string; continues: boolean } | null {
-    return this.use((db) => {
+    return this.read((db) => {
       const row = db.prepare(`SELECT n.run_id, json_extract(n.payload_json, '$.usageLimitContinuationOfRunId') AS continued
         FROM orchestration_v2_projection_runs r JOIN orchestration_v2_projection_runs n ON n.thread_id = r.thread_id AND n.ordinal > r.ordinal
         WHERE r.run_id = ? AND n.status <> 'cancelled' ORDER BY n.ordinal LIMIT 1`).get(runId);
@@ -231,7 +334,7 @@ export class T3Reader {
   }
 
   finalText(runId: string): string {
-    return this.use((db) => {
+    return this.read((db) => {
       const row = db.prepare(`SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages
         WHERE run_id = ? AND role = 'assistant' AND streaming = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(runId);
       return (row?.text as string | undefined) ?? "";
@@ -239,7 +342,7 @@ export class T3Reader {
   }
 
   searchUserMessages(query: string, limit: number): { threadId: string; title: string; text: string; at: string }[] {
-    return this.use((db) =>
+    return this.read((db) =>
       db.prepare(`SELECT m.thread_id AS threadId, t.title, json_extract(m.payload_json, '$.text') AS text, m.created_at AS at
         FROM orchestration_v2_projection_messages m JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
         WHERE m.role = 'user' AND json_extract(m.payload_json, '$.createdBy') = 'user' AND t.deleted_at IS NULL

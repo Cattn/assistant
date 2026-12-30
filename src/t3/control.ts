@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ModelChoice, UsageHub } from "../brain/model.ts";
 import { exec } from "../lib/exec.ts";
+import type { ThreadGroup } from "./reader.ts";
 
 export interface SendReceipt {
   runId: string;
@@ -96,6 +97,14 @@ export class T3Control {
       modelSelection: selection(choice), freshContext: true, dispatchMode: { type: "start_immediately" },
     });
     return messageId;
+  }
+
+  rename(threadId: string, title: string): Promise<void> {
+    return this.dispatch({ type: "thread.metadata.update", threadId, title });
+  }
+
+  renameGroup(threadId: string, from: ThreadGroup, name: string): Promise<void> {
+    return this.dispatch({ type: "thread.group.set", threadId, group: { ...from, name }, expectedGroup: from });
   }
 
   keepOpen(threadId: string): Promise<void> {
