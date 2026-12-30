@@ -1,0 +1,178 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ModelChoice, UsageHub } from "../brain/model.ts";
+import { exec } from "../lib/exec.ts";
+
+export interface SendReceipt {
+  runId: string;
+  delivery: string;
+}
+
+export interface StartOptions {
+  project: string;
+  title: string;
+  message: string;
+  choice: ModelChoice;
+}
+
+const parseJson = <T>(output: string): T => {
+  const start = output.search(/[[{]/);
+  if (start < 0) throw new Error("T3 Code returned no data.");
+  return JSON.parse(output.slice(start)) as T;
+};
+
+const selection = (choice: ModelChoice) => ({
+  instanceId: choice.provider,
+  model: choice.model,
+  options: choice.options.map((option) => {
+    const [id = "", ...rest] = option.split("=");
+    const value = rest.join("=");
+    return { id, value: value === "true" ? true : value === "false" ? false : value };
+  }),
+});
+
+const quote = (value: string): string => {
+  if (/["%\r\n]/.test(value)) throw new Error("Unsupported character in a T3 argument.");
+  return `"${value}"`;
+};
+
+export const cliPath = (t3Home: string): string => join(t3Home, "bin", process.platform === "win32" ? "t3.cmd" : "t3");
+
+export class T3Control {
+  private readonly t3Home: string;
+  private token: { value: string; expiresAt: number } | null = null;
+
+  constructor(t3Home: string) {
+    this.t3Home = t3Home;
+  }
+
+  private cli(args: string[], input = ""): Promise<string> {
+    const windows = process.platform === "win32";
+    const binary = cliPath(this.t3Home);
+    return windows
+      ? exec([binary, ...args].map(quote).join(" "), [], { shell: true, input, timeoutMs: 45_000 })
+      : exec(binary, args, { input, timeoutMs: 45_000 });
+  }
+
+  async send(threadId: string, message: string): Promise<SendReceipt> {
+    const receipt = parseJson<SendReceipt>(await this.cli(["thread", "send", "--json", threadId, "-"], message));
+    if (!receipt.runId) throw new Error("T3 Code accepted the message without a run id.");
+    return receipt;
+  }
+
+  async start(options: StartOptions): Promise<{ threadId: string; runId: string | null }> {
+    const args = ["thread", "start", "--json", "--title", options.title.replace(/["%\r\n]/g, "'")];
+    args.push("--provider", options.choice.provider, "--model", options.choice.model);
+    for (const option of options.choice.options) args.push("--option", option);
+    args.push(options.project, "-");
+    return parseJson(await this.cli(args, options.message));
+  }
+
+  async addProject(path: string, title: string): Promise<void> {
+    await this.cli(["project", "add", "--title", title, path]);
+  }
+
+  steer(threadId: string, queuedRunId: string, targetRunId: string): Promise<void> {
+    return this.dispatch({ type: "queued-message.promote-to-steer", threadId, queuedRunId, targetRunId });
+  }
+
+  interrupt(threadId: string, runId: string): Promise<void> {
+    return this.dispatch({ type: "run.interrupt", threadId, runId, reason: "Stopped by the Discord bot's watchdog, not by a person" });
+  }
+
+  forceStop(threadId: string, runId: string): Promise<void> {
+    return this.request("orchestration.forceStopThread", { threadId, runId }, "Force stop");
+  }
+
+  setModel(threadId: string, choice: ModelChoice): Promise<void> {
+    return this.dispatch({ type: "thread.model-selection.set", threadId, modelSelection: selection(choice) });
+  }
+
+  async sendFresh(threadId: string, text: string, choice: ModelChoice): Promise<string> {
+    const messageId = `message:assistant:${randomUUID()}`;
+    await this.dispatch({
+      type: "message.dispatch", threadId, messageId, text, attachments: [], createdBy: "system", creationSource: "server",
+      modelSelection: selection(choice), freshContext: true, dispatchMode: { type: "start_immediately" },
+    });
+    return messageId;
+  }
+
+  keepOpen(threadId: string): Promise<void> {
+    return this.dispatch({ type: "thread.auto-settle.set", threadId, enabled: false });
+  }
+
+  setFullAccess(threadId: string): Promise<void> {
+    return this.dispatch({ type: "thread.runtime-mode.set", threadId, runtimeMode: "full-access" });
+  }
+
+  private async bearer(): Promise<string> {
+    if (this.token && this.token.expiresAt > Date.now() + 60_000) return this.token.value;
+    const output = await this.cli(["auth", "session", "issue", "--scope", "orchestration:read", "--scope", "orchestration:operate", "--ttl", "12h", "--label", "Discord assistant", "--token-only"]);
+    this.token = { value: output.trim(), expiresAt: Date.now() + 12 * 3_600_000 };
+    return this.token.value;
+  }
+
+  private origin(): string {
+    const runtime = JSON.parse(readFileSync(join(this.t3Home, "userdata", "server-runtime.json"), "utf8")) as { origin: string };
+    return runtime.origin;
+  }
+
+  private async dispatch(command: Record<string, unknown>): Promise<void> {
+    await this.request("orchestration.dispatchCommand", { ...command, commandId: `assistant:${randomUUID()}` }, String(command.type));
+  }
+
+  refreshUsage(): Promise<void> {
+    return this.request("server.refreshProviders", { limitsOnly: true }, "Refreshing usage");
+  }
+
+  async usageHubs(): Promise<UsageHub[]> {
+    let hubs: UsageHub[] | undefined;
+    await this.request("subscribeServerConfig", { usageLimitSources: true }, "Reading usage", (value) => {
+      const event = value as { type?: string; config?: { usageLimitSources?: UsageHub[] }; payload?: { sources?: UsageHub[] } };
+      hubs = event.type === "usageLimitSourcesUpdated" ? event.payload?.sources : event.config?.usageLimitSources;
+      return hubs !== undefined;
+    });
+    return hubs ?? [];
+  }
+
+  private async request(tag: string, payload: unknown, name: string, until?: (value: unknown) => boolean): Promise<void> {
+    const response = await fetch(new URL("/api/auth/websocket-ticket/rpc", this.origin()), {
+      method: "POST",
+      headers: { authorization: `Bearer ${await this.bearer()}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      this.token = null;
+      throw new Error(`T3 Code refused a connection ticket (${response.status}).`);
+    }
+    const { ticket } = (await response.json()) as { ticket: string };
+    const url = new URL("/ws", this.origin());
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("orchestrationProtocol", "2");
+    url.searchParams.set("wsTicket", ticket);
+    await new Promise<void>((resolve, reject) => {
+      const socket = new WebSocket(url);
+      const finish = (error?: Error): void => {
+        clearTimeout(timer);
+        socket.onclose = null;
+        socket.close();
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => finish(new Error(`${name} timed out.`)), 15_000);
+      socket.onopen = () => socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }));
+      socket.onerror = () => finish(new Error("Lost the connection to T3 Code."));
+      socket.onclose = () => finish(new Error("T3 Code closed the connection."));
+      socket.onmessage = (event) => {
+        const message = JSON.parse(String(event.data)) as { _tag: string; requestId?: string; values?: unknown[]; exit?: { _tag: string; cause?: unknown }; defect?: unknown };
+        if (message._tag === "Ping") socket.send(JSON.stringify({ _tag: "Pong" }));
+        else if (message._tag === "Chunk") {
+          socket.send(JSON.stringify({ _tag: "Ack", requestId: message.requestId }));
+          if (message.values?.some((value) => until?.(value))) finish();
+        } else if (message._tag === "Exit") finish(message.exit?._tag === "Success" ? undefined : new Error(`${name} was rejected: ${JSON.stringify(message.exit?.cause).slice(0, 300)}`));
+        else if (message._tag === "Defect") finish(new Error(`${name} failed: ${JSON.stringify(message.defect).slice(0, 300)}`));
+      };
+    });
+  }
+}

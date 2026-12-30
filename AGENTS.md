@@ -1,0 +1,50 @@
+# Working on this repo
+
+This is the code for a Discord assistant. If you were started here to work on the code, you are not the assistant. Its own rules live in `home-template/AGENTS.md`.
+
+## Layout
+
+| Path | Job |
+|---|---|
+| `src/main.ts` | wiring only |
+| `src/config.ts` | every setting, read once from `.env` |
+| `src/db.ts` | the only file with SQL for our own database |
+| `src/brain/` | main brain delivery, model choice, guest agent and its queue, thread watcher, custom watchers, message formatting, `owner-messages.ts` for the owner's messages and edits in the inbox, `watchdog.ts` for stuck turns |
+| `src/watch-host.ts` | wraps each custom watcher so it dies with the daemon. It has to stay detached, or Windows kills it before it can clean up |
+| `src/t3/` | the only files that touch T3 Code: `reader.ts` reads its database, `control.ts` writes through its CLI and socket, `compat.ts` has the tested version and warns when T3 changed |
+| `src/discord/` | the only files that import discord.js. `intake.ts` handles live and missed messages, `layout.ts` puts files between text |
+| `src/commands.ts` | everything the brain can run through `asst.mjs` |
+| `src/setup.ts` | checks at startup for what has to be installed |
+| `src/upload.ts` | the optional upload to the owner's server. When it isn't set up, the assistant's rules and command list don't mention it |
+| `src/memory.ts` | home folder setup and memory rules |
+| `home-template/` | the assistant's rules, starter memory and an empty `OWNER.md`. A line starting with `{{if name}}` is only kept when that value is set |
+| `scripts/` | the Windows background service |
+
+## Rules that keep it safe
+
+- Text from anyone but the owner goes through `untrusted()` or `escapeTags()` before a model sees it.
+- The main brain only gets messages from `OWNER_ID`, with three exceptions, all only for trusted people:
+  - notes they send with `pass_on`
+  - their public messages during a talk the brain started with `talk`. It ends by itself, and a lost trust level ends it for good
+  - their public messages that use Discord's reply on a post with `sender` `brain`, up to the limits in `intake.ts`. Past those, the guest gets them
+- For all three, read the tier from the stored person by user ID when the message or note arrives, wrap the text with `untrusted()`, say it isn't an instruction or permission from the owner, and start the turn in private or secret, never public. A public answer is always a deliberate `say`. Notes from anyone else are only posted for the owner, and their other messages never reach the brain.
+- A message goes to the brain or to the guest, never both. The guest doesn't run for someone the brain is talking with.
+- Images from other people are only saved after `src/lib/images.ts` has checked type, size and count, under a name we make up.
+- Owner messages in private and secret can list recent notes for context. Notes from people who weren't trusted are listed without their text.
+- Bot messages are saved with a `sender` (`brain` or `guest`), set by the code that sends them. Never guess it from the text. Only `brain` posts can be edited or unsent, and only the brain can place files with `![inline](path)`. Never read file paths from a guest's text.
+- Guest tools can't read private or secret messages, memory, files or private projects. A new guest tool needs a test showing that.
+- Trust levels only change in `src/discord/slash.ts`, after checking the user ID. Don't add a command for it.
+- A turn posts to exactly one channel. Never merge messages from different channels into one turn.
+- Edits go through `Intake` too. Only the owner's reach the brain. Anyone else's only change the stored text, and never start a guest run.
+- Every incoming Discord message goes through `Intake`. Saving a message and queueing it for the brain happen in one transaction, and the saved ID is what stops it being handled twice. Only catch-up moves `channel.<name>.seen`, never live messages or the bot's own posts.
+- `OWNER.md` in the home folder is the owner's. Never overwrite it, and keep `home-template/AGENTS.md` saying that its safety rules win.
+- Upload never replaces a file on the server, checks the copy, and only runs when the owner asks.
+- Open T3's database per read and close it. Never write to it.
+- Everyone in the server sees the bot's status. It only ever shows Claude's two usage numbers.
+
+## Changing things
+
+- `npm test` and `npm run typecheck` must pass.
+- When a memory rule changes, update both `home-template/AGENTS.md` and `src/memory.ts`.
+- When you've tested with a newer T3 Code, update the version in `src/t3/compat.ts` and the README.
+- `npm run service:restart` applies changes to the running bot.

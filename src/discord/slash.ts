@@ -1,0 +1,146 @@
+import {
+  ChannelType, type ChatInputCommandInteraction, Events, type Guild, type Interaction, MessageFlags, OverwriteType, PermissionFlagsBits, SlashCommandBuilder, type TextChannel,
+} from "discord.js";
+import type { Store, Tier } from "../db.ts";
+import { errorText } from "../lib/log.ts";
+import { chunkMarkdown } from "../lib/text.ts";
+import { ago } from "../lib/time.ts";
+import { type Gateway, visibleToOthers } from "./gateway.ts";
+
+export interface SlashDeps {
+  gateway: Gateway;
+  store: Store;
+  ownerId: string;
+  threads: () => string;
+  activity: () => Promise<string>;
+  usage: () => Promise<string>;
+  watchers: (stop: string | null) => string;
+  status: () => string;
+  fresh: () => Promise<void>;
+  log: (message: string) => void;
+}
+
+const tiers: Tier[] = ["trusted", "known", "blocked"];
+
+const commands = [
+  new SlashCommandBuilder().setName("setup").setDescription("Pick or create the private, public and secret channels")
+    .addChannelOption((option) => option.setName("private").setDescription("Existing channel where only you talk to it").addChannelTypes(ChannelType.GuildText))
+    .addChannelOption((option) => option.setName("public").setDescription("Existing channel for everyone").addChannelTypes(ChannelType.GuildText))
+    .addChannelOption((option) => option.setName("secret").setDescription("Existing channel only you can see").addChannelTypes(ChannelType.GuildText)),
+  new SlashCommandBuilder().setName("threads").setDescription("T3 threads: needs you, working, inactive, recently settled"),
+  new SlashCommandBuilder().setName("activity").setDescription("Recent commits and PRs"),
+  new SlashCommandBuilder().setName("usage").setDescription("Claude and Codex usage, and which model fits right now"),
+  new SlashCommandBuilder().setName("watchers").setDescription("What the bot is watching for, and its reminders")
+    .addStringOption((option) => option.setName("stop").setDescription("A watcher to stop, or all")),
+  new SlashCommandBuilder().setName("trust").setDescription("Set how much someone is trusted")
+    .addUserOption((option) => option.setName("user").setDescription("Who").setRequired(true))
+    .addStringOption((option) => option.setName("level").setDescription("Level").setRequired(true).addChoices(...tiers.map((tier) => ({ name: tier, value: tier })))),
+  new SlashCommandBuilder().setName("people").setDescription("Who the bot knows"),
+  new SlashCommandBuilder().setName("status").setDescription("Is everything running"),
+  new SlashCommandBuilder().setName("fresh").setDescription("Save memory and clear the thread's context"),
+].map((command) => command.setDefaultMemberPermissions(PermissionFlagsBits.Administrator).toJSON());
+
+const lockToOwner = async (channel: TextChannel, guild: Guild, ownerId: string, botId: string): Promise<void> => {
+  await channel.permissionOverwrites.set([
+    { id: guild.roles.everyone.id, type: OverwriteType.Role, deny: [PermissionFlagsBits.ViewChannel] },
+    ...[ownerId, botId].map((id) => ({
+      id, type: OverwriteType.Member,
+      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AddReactions],
+    })),
+  ]);
+};
+
+export const registerSlash = async (deps: SlashDeps): Promise<void> => {
+  const { gateway, store } = deps;
+  const client = gateway.client;
+  const register = (guild: Guild): Promise<unknown> => guild.commands.set(commands).catch((error) => deps.log(`Couldn't register commands in ${guild.name}: ${errorText(error)}`));
+
+  const setup = async (interaction: ChatInputCommandInteraction): Promise<string> => {
+    const guild = interaction.guild;
+    if (!guild) return "run this in your server";
+    const pickedPrivate = interaction.options.getChannel("private") as TextChannel | null;
+    const pickedPublic = interaction.options.getChannel("public") as TextChannel | null;
+    const pickedSecret = interaction.options.getChannel("secret") as TextChannel | null;
+    const final = [pickedPrivate?.id ?? gateway.channelId("private"), pickedPublic?.id ?? gateway.channelId("public"), pickedSecret?.id ?? gateway.channelId("secret")].filter(Boolean);
+    if (new Set(final).size !== final.length) return "those need to be different channels";
+    if (pickedSecret && visibleToOthers(pickedSecret, deps.ownerId)) return `other people can see <#${pickedSecret.id}>. hide it from everyone but you and me first, or run /setup without it and i'll make one`;
+    const notes: string[] = [];
+    const createHidden = async (name: string): Promise<TextChannel> => {
+      const channel = await guild.channels.create({
+        name, type: ChannelType.GuildText,
+        permissionOverwrites: [
+          { id: guild.roles.everyone.id, type: OverwriteType.Role, deny: [PermissionFlagsBits.ViewChannel] },
+          { id: client.user!.id, type: OverwriteType.Member, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
+        ],
+      });
+      await lockToOwner(channel, guild, deps.ownerId, client.user!.id);
+      return channel;
+    };
+    if (pickedPrivate || !gateway.channelId("private")) {
+      const channel = pickedPrivate ?? await createHidden("assistant");
+      if (channel.permissionsFor(guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel)) notes.push("everyone in the server can read the private channel. only you can talk to me there");
+      store.set("channel.private", channel.id);
+      store.set("channel.private.seen", interaction.id);
+    }
+    if (pickedPublic || !gateway.channelId("public")) {
+      const channel = pickedPublic ?? await guild.channels.create({ name: "ask-assistant", type: ChannelType.GuildText });
+      store.set("channel.public", channel.id);
+      store.set("channel.public.seen", interaction.id);
+    }
+    if (pickedSecret || !gateway.channelId("secret")) {
+      const channel = pickedSecret ?? await createHidden("assistant-secret");
+      store.set("channel.secret", channel.id);
+      store.set("channel.secret.seen", interaction.id);
+    }
+    const admins = guild.roles.cache.filter((role) => role.permissions.has(PermissionFlagsBits.Administrator) && !role.managed && role.id !== guild.roles.everyone.id);
+    if (guild.ownerId !== deps.ownerId) notes.push("heads up: you don't own this server, and its owner can see the secret channel");
+    if (admins.size) notes.push(`heads up: anyone with an admin role can see the secret channel (${admins.map((role) => role.name).join(", ")})`);
+    return [`private: <#${gateway.channelId("private")}>`, `public: <#${gateway.channelId("public")}> (anyone can talk to me there, no ping needed)`, `secret: <#${gateway.channelId("secret")}> (only you)`, ...notes].join("\n");
+  };
+
+  const handle = async (interaction: Interaction): Promise<void> => {
+    if (interaction.isButton() && interaction.customId.startsWith("trust:")) {
+      if (interaction.user.id !== deps.ownerId) return void (await interaction.reply({ content: "not yours to press", flags: MessageFlags.Ephemeral }));
+      const [, tier, userId] = interaction.customId.split(":") as [string, Tier, string];
+      const person = store.person(userId);
+      if (!person || !tiers.includes(tier)) return;
+      store.setTier(userId, tier);
+      await interaction.update({ content: `${person.display_name} (id ${userId}) is **${tier}**`, components: [] });
+      return;
+    }
+    if (!interaction.isChatInputCommand()) return;
+    if (interaction.user.id !== deps.ownerId) return void (await interaction.reply({ content: "only my owner can use these", flags: MessageFlags.Ephemeral }));
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const answer = async (): Promise<string> => {
+      switch (interaction.commandName) {
+        case "setup": return setup(interaction);
+        case "threads": return deps.threads();
+        case "activity": return deps.activity();
+        case "usage": return deps.usage();
+        case "watchers": return deps.watchers(interaction.options.getString("stop"));
+        case "status": return deps.status();
+        case "fresh":
+          await deps.fresh();
+          return "saving memory, then the next message starts with a clean context in the same thread";
+        case "trust": {
+          const user = interaction.options.getUser("user", true);
+          const tier = interaction.options.getString("level", true) as Tier;
+          if (user.id === deps.ownerId || user.bot) return "that one doesn't need a trust level";
+          if (!store.person(user.id)) store.seePerson(user.id, user.username, user.displayName);
+          store.setTier(user.id, tier);
+          return `${user.displayName} is ${tier}`;
+        }
+        case "people":
+          return store.people().map((person) => `- ${person.display_name} (${person.username}) · ${person.tier} · ${person.message_count} messages · ${ago(person.last_seen)}`).join("\n") || "nobody yet";
+        default: return "no idea what that is";
+      }
+    };
+    const chunks = chunkMarkdown(await answer().catch((error) => `that failed: ${errorText(error)}`));
+    await interaction.editReply({ content: chunks[0] ?? "nothing", allowedMentions: { parse: [] } });
+    for (const chunk of chunks.slice(1, 4)) await interaction.followUp({ content: chunk, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+  };
+
+  client.on(Events.InteractionCreate, (interaction) => void handle(interaction).catch((error) => deps.log(`Command failed: ${errorText(error)}`)));
+  client.on(Events.GuildCreate, (guild) => void register(guild));
+  await Promise.all(client.guilds.cache.map(register));
+};
