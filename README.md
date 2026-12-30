@@ -14,7 +14,7 @@ It checks what's installed, takes you through the Discord part, and suggests set
 
 > **Warning:** The assistant has full access to your computer. It can read, change and delete anything you can, and run any command, without asking first. It does what your Discord account says, so anyone who gets into your Discord account gets into your computer. Turn on 2FA, and keep the bot's token secret.
 
-- It's only been tested on Windows. [What to expect on macOS and Linux](docs/compatibility.md#other-systems)
+- It's made on Windows and also runs on Linux, with or without a screen. Nobody has tried macOS. [What's different there](docs/compatibility.md#other-systems)
 - A T3 Code update can break it. [Which version it was tested with](docs/compatibility.md#t3-code-versions)
 
 ## What it's like
@@ -78,7 +78,7 @@ There's more in [Using it](docs/using-it.md): commands, reminders, other people,
 5. Run `npm run setup:check`. It says what's still missing.
 6. Run `npm start` and open the invite link it prints. Use a server you own.
 7. Run `/setup` in that server. It makes the three channels. Then say hi in the private one.
-8. On Windows, stop it with Ctrl+C and run `npm run service:install`. From then on it runs in the background and starts when you log in.
+8. On Windows and Linux, stop it with Ctrl+C and run `npm run service:install`. From then on it runs in the background and starts when you log in. On a Linux server, also run `loginctl enable-linger`, so it doesn't need a login.
 
 `npm run setup:suggest` prints settings that fit how you use T3 Code. It only reads counts and settings.
 

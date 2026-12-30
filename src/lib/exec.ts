@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 
 export interface ExecOptions {
   cwd?: string;
@@ -8,6 +9,16 @@ export interface ExecOptions {
   env?: NodeJS.ProcessEnv;
   shell?: boolean;
 }
+
+export const onPath = (names: string[], path = process.env.PATH ?? ""): string | undefined =>
+  names.flatMap((name) => path.split(delimiter).filter(Boolean).map((folder) => join(folder, name))).find((file) => {
+    try {
+      accessSync(file, constants.X_OK);
+      return statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  });
 
 export const exec = (command: string, args: string[], options: ExecOptions = {}): Promise<string> =>
   new Promise((resolve, reject) => {

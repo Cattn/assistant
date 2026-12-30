@@ -23,6 +23,7 @@ const setup = ({ spare = true } = {}) => {
   const lastHeard = new Map<string, string[]>();
   const logs: string[] = [];
   const titles = { title: "a thread", group: [] as { threadId: string; group: ThreadGroup }[], fail: false, hang: false, renamed: [] as unknown[] };
+  const access = { refusedWhileBusy: false };
   const hooks = { sending: (): void => undefined };
   const moved = new Map<string, string>();
   let model = { provider: "a", model: "opus" };
@@ -75,6 +76,7 @@ const setup = ({ spare = true } = {}) => {
       if (!lateSteer) moved.set(queued, target);
     },
     async setFullAccess() {
+      if (access.refusedWhileBusy && active) throw new Error("has an active turn");
       calls.push("full-access");
     },
     async keepOpen() {},
@@ -157,7 +159,7 @@ const setup = ({ spare = true } = {}) => {
   const hears = (...runIds: string[]) => lastHeard.set(active!, runIds.map((run) => `heard:${run}`));
   const sentRuns = () => [...runs.keys()].filter((id) => id.startsWith("run"));
   const restart = () => (brain = create());
-  return { answer, hears, sentRuns, restart, titles, logs, quiet, stop, pass, hooks, limit, resume, now: () => clock, rerun, setLateSteer: (value: boolean) => (lateSteer = value), store, chat, get brain() { return brain; }, calls, complete, tick, boot, setDown: (value: boolean) => (down = value), active: () => active, setModel: (provider: string, name: string) => (model = { provider, model: name }), setPick: (use: Pick["use"]) => (pick = { use, urgent: false, reason: "" }) };
+  return { access, answer, hears, sentRuns, restart, titles, logs, quiet, stop, pass, hooks, limit, resume, now: () => clock, rerun, setLateSteer: (value: boolean) => (lateSteer = value), store, chat, get brain() { return brain; }, calls, complete, tick, boot, setDown: (value: boolean) => (down = value), active: () => active, setModel: (provider: string, name: string) => (model = { provider, model: name }), setPick: (use: Pick["use"]) => (pick = { use, urgent: false, reason: "" }) };
 };
 
 test("first message starts a full access session and waits for it before delivering", async () => {
@@ -172,6 +174,24 @@ test("first message starts a full access session and waits for it before deliver
   }
   assert.equal(s.chat.sent.length, 0);
   assert.ok(s.calls.indexOf("send:hello") > s.calls.indexOf("full-access"));
+});
+
+test("when full access is refused during the first turn, messages wait until it went through", async () => {
+  const s = setup();
+  s.access.refusedWhileBusy = true;
+  s.brain.enqueue("message", "private", "hello", "m1");
+  await s.tick();
+  s.restart();
+  await s.tick();
+  assert.ok(!s.calls.includes("full-access") && !s.calls.includes("send:hello"));
+  s.complete("bootstrap chatter");
+  await s.tick();
+  assert.deepEqual(s.calls.slice(-2), ["full-access", "send:hello"]);
+  assert.ok(!s.logs.some((line) => line.includes("failed")));
+  s.complete("hey");
+  await s.tick();
+  assert.equal(s.chat.sent.length, 1);
+  assert.equal(s.calls.filter((call) => call === "full-access").length, 1);
 });
 
 test("bootstrap output is never posted and real replies are", async () => {

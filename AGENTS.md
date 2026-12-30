@@ -20,7 +20,7 @@ This is the code for a Discord assistant. If you were started here to work on th
 | `home-template/` | the assistant's rules, starter memory and an empty `OWNER.md`. A line starting with `{{if name}}` is only kept when that value is set |
 | `src/suggest.ts` | picks settings from how someone uses T3 Code, for `npm run setup:suggest` |
 | `src/env-file.ts` | the only code that writes `.env` |
-| `scripts/` | the Windows background service, and `setup.ts` with the setup commands |
+| `scripts/` | the background service, `service.ps1` for Windows and `systemd.ts` for Linux, and `setup.ts` with the setup commands |
 | `docs/` | everything the README is too short for. `agent-setup.md` is for agents that set this up with a new user |
 
 ## Rules that keep it safe
