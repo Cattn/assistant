@@ -71,6 +71,11 @@ export const redactSecrets = (text: string, known: string[] = []): string => {
   return result;
 };
 
+export const mentionedIds = (text: string): string[] => {
+  const outsideCode = text.replace(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, " ");
+  return [...new Set([...outsideCode.matchAll(/(?<!\\)<@!?(\d+)>/g)].map(([, id]) => id!))];
+};
+
 export const escapeTags = (text: string): string => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 export const untrusted = (source: string, body: string): string =>

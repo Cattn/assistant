@@ -59,7 +59,7 @@ const checkT3 = (): void => {
 };
 checkT3();
 const memory = new Memory(config.homeDir, () => store.watchers().map((watcher) => watcher.command));
-await memory.scaffold({ owner: config.ownerName, cli: join(repoRoot, "src", "cli.ts"), upload: config.upload ? "on" : "" });
+await memory.scaffold({ owner: config.ownerName, ownerId: config.ownerId, cli: join(repoRoot, "src", "cli.ts"), upload: config.upload ? "on" : "" });
 
 const usageHub = async (): Promise<UsageHub | null> => {
   const hubs = await freshHubs(control, log);

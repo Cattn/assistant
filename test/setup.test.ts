@@ -13,12 +13,12 @@ import { checkSetup } from "../src/setup.ts";
 import { t3Warnings, testedVersion } from "../src/t3/compat.ts";
 import { cliPath } from "../src/t3/control.ts";
 import { T3Reader } from "../src/t3/reader.ts";
-import { fakeDiscord, tempDir } from "./helpers.ts";
+import { fakeDiscord, ownerId, tempDir } from "./helpers.ts";
 
 test("the owner's rules are never overwritten, always given and kept in git", async () => {
   const home = tempDir();
   const memory = new Memory(home);
-  const values = { owner: "Robin", cli: "x" };
+  const values = { owner: "Robin", ownerId, cli: "x" };
   await memory.scaffold(values);
   const file = join(home, "OWNER.md");
   assert.match(readFileSync(file, "utf8"), /nothing here yet/);
@@ -29,6 +29,7 @@ test("the owner's rules are never overwritten, always given and kept in git", as
   assert.match(memory.context(), /<owner_rules file="OWNER\.md">\nalways talk like a pirate\n<\/owner_rules>/);
   assert.match(readFileSync(join(home, "CLAUDE.md"), "utf8"), /^@OWNER\.md$/m);
   assert.match(readFileSync(join(home, "AGENTS.md"), "utf8"), /safety rules in this file always win/);
+  assert.match(readFileSync(join(home, "AGENTS.md"), "utf8"), /only Robin \(`<@100000000000000001>`\) and trusted people/);
   await memory.commit();
   assert.match(execFileSync("git", ["ls-files"], { cwd: home, encoding: "utf8" }), /^OWNER\.md$/m);
   rmSync(file);

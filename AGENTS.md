@@ -35,6 +35,7 @@ This is the code for a Discord assistant. If you were started here to work on th
 - Images from other people are only saved after `src/lib/images.ts` has checked type, size and count, under a name we make up.
 - Owner messages in private and secret can list recent notes for context. Notes from people who weren't trusted are listed without their text.
 - Bot messages are saved with a `sender` (`brain` or `guest`), set by the code that sends them. Never guess it from the text. Only `brain` posts can be edited or unsent, and only the brain can place files with `![inline](path)`. Never read file paths from a guest's text.
+- Only the brain's new posts can ping, and only the owner and trusted people, looked up by user ID when posting. Everyone, here and roles never ping, and neither do the guest, notes, slash answers or edits.
 - Guest tools can't read private or secret messages, memory, files or private projects. A new guest tool needs a test showing that.
 - Trust levels only change in `src/discord/slash.ts`, after checking the user ID. Don't add a command for it.
 - A turn posts to exactly one channel. Never merge messages from different channels into one turn.

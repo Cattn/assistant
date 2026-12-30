@@ -9,7 +9,7 @@ import { type Channel, type Person, relayAuthor, type Sender, type Store, type S
 import type { GuestImage } from "../brain/guest.ts";
 import { imageLimits, type SavedImages, saveImages } from "../lib/images.ts";
 import { errorText } from "../lib/log.ts";
-import { chunkMarkdown, nameThreads, type Part, redactSecrets, splitInline } from "../lib/text.ts";
+import { chunkMarkdown, mentionedIds, nameThreads, type Part, redactSecrets, splitInline } from "../lib/text.ts";
 import { localDate } from "../lib/time.ts";
 import { shrinkVideo } from "../media.ts";
 import type { Chat, Outgoing, PostedNote, TrustRequest } from "./chat.ts";
@@ -18,6 +18,7 @@ import { type Incoming, Intake, type IntakeEvents } from "./intake.ts";
 
 const maxDownload = 200_000_000;
 const maxGuestImage = 4_000_000;
+const maxPings = 100;
 const uploadLimit = [10_000_000, 10_000_000, 50_000_000, 100_000_000];
 const imageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -236,6 +237,11 @@ export class Gateway implements Chat {
     return redactSecrets(nameThreads(text, (id) => (channel === "public" ? null : this.deps.threadTitle(id))), this.deps.secrets);
   }
 
+  private pings(...texts: string[]): { allowedMentions: { parse: []; users: string[]; repliedUser: true } } {
+    const users = [...new Set(texts.flatMap(mentionedIds))].filter((id) => id === this.deps.config.ownerId || this.deps.store.person(id)?.tier === "trusted");
+    return { allowedMentions: { parse: [], users: users.slice(0, maxPings), repliedUser: true } };
+  }
+
   async send(channel: Channel, message: Outgoing, sender: Sender = "brain"): Promise<string[]> {
     const target = await this.textChannel(channel);
     if (channel === "secret") this.assertHidden(target);
@@ -250,6 +256,7 @@ export class Gateway implements Chat {
       const last = index === chunks.length - 1;
       const sent = await target.send({
         ...(chunk ? { content: chunk } : {}),
+        ...(sender === "brain" ? this.pings(chunk) : {}),
         ...(last && files.length ? { files } : {}),
         ...(index === 0 && message.replyTo ? { reply: { messageReference: message.replyTo, failIfNotExists: false } } : {}),
       });
@@ -274,6 +281,7 @@ export class Gateway implements Chat {
     if (!components) return null;
     try {
       const sent = await target.send({
+        ...this.pings(...clean.flatMap((part) => ("text" in part ? [part.text] : []))),
         components, flags: MessageFlags.IsComponentsV2, files: files.map((attachment, index) => ({ attachment, name: names[index]! })),
         ...(replyTo ? { reply: { messageReference: replyTo, failIfNotExists: false } } : {}),
       });

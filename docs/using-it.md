@@ -19,6 +19,7 @@ No ping needed, in any channel. Every message is for the bot, in public too, unl
 - **Files**: send images, videos, files and links. Its own files go under the text, or between it when that reads better.
 - **Reactions** on its messages reach it too.
 - It can edit and delete its own posts.
+- It can ping you and trusted people, for example when you ask it to. It can't ping anyone else, a role or everyone.
 
 ## Commands
 
