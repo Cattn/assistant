@@ -16,6 +16,7 @@ This is the code for a Discord assistant. If you were started here to work on th
 | `src/commands.ts` | everything the brain can run through `asst.mjs` |
 | `src/setup.ts` | checks at startup for what has to be installed |
 | `src/upload.ts` | the optional upload to the owner's server. When it isn't set up, the assistant's rules and command list don't mention it |
+| `src/charts/` | the `chart` command: `spec.ts` checks a spec, `theme.ts` makes the colors, `kinds/` lays out each kind, `page.ts` is what runs in the browser, `browser.ts` drives it, `command.ts` is the way in. `fonts/` has its font and license |
 | `src/memory.ts` | home folder setup and memory rules |
 | `home-template/` | the assistant's rules, starter memory and an empty `OWNER.md`. A line starting with `{{if name}}` is only kept when that value is set |
 | `src/suggest.ts` | picks settings from how someone uses T3 Code, for `npm run setup:suggest` |
@@ -42,6 +43,7 @@ This is the code for a Discord assistant. If you were started here to work on th
 - Edits go through `Intake` too. Only the owner's reach the brain. Anyone else's only change the stored text, and never start a guest run.
 - Every incoming Discord message goes through `Intake`. Saving a message and queueing it for the brain happen in one transaction, and the saved ID is what stops it being handled twice. Only catch-up moves `channel.<name>.seen`, never live messages or the bot's own posts.
 - `OWNER.md` in the home folder is the owner's. Never overwrite it, and keep `home-template/AGENTS.md` saying that its safety rules win.
+- Labels and data in a chart can be from strangers. Everything drawn goes through `mount` in `src/charts/page.ts`, which only keeps allowed tags and attributes, in a page with scripts off, no network and no files. Keep all of those, and add an attack to `test/charts-safety.test.ts` when you allow something new. The guest doesn't get this command.
 - Upload never replaces a file on the server, checks the copy, and only runs when the owner asks.
 - The setup commands never print a secret, and `setup:suggest` only shows counts and settings, never titles or messages. T3's settings file has keys in it, so read named fields only.
 - Threads on linked machines are only read through T3 Code on this machine, by its socket or its MCP endpoint. The bot's sign-in for that endpoint is read-only and stays that way. Never read or store a link's credentials. Titles and text from there go through `untrusted()`, since the machine can be someone else's.
@@ -52,6 +54,7 @@ This is the code for a Discord assistant. If you were started here to work on th
 
 - `npm test` and `npm run typecheck` must pass.
 - When a memory rule changes, update both `home-template/AGENTS.md` and `src/memory.ts`.
+- When a chart kind or field changes, update `docs/charts.md`. `chart help` prints it, so keep it short, and keep a `### kind` heading for each.
 - When you've tested with a newer T3 Code, update the version in `src/t3/compat.ts` and `docs/compatibility.md`.
 - Keep the README short. Details go in `docs/`, each in one place. When a setup step changes, change `docs/agent-setup.md` too.
 - `npm run service:restart` applies changes to the running bot.

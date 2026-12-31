@@ -26,7 +26,7 @@ export interface CommandInput {
 }
 
 export interface CommandDeps {
-  config: Pick<Config, "homeDir" | "t3Home" | "ownerId" | "upload">;
+  config: Pick<Config, "homeDir" | "t3Home" | "ownerId" | "upload"> & Partial<Pick<Config, "chartColor">>;
   store: Store;
   chat: Chat;
   reader: Pick<T3Reader, "threads" | "projects" | "thread" | "searchUserMessages">;
@@ -100,7 +100,10 @@ files and media
   memory                            check the memory rules
   shot screen | shot URL [--width 1280] [--height 900]
   record [--seconds 10]
-  frames VIDEO [--count 9]          one image with frames from a video`;
+  frames VIDEO [--count 9]          one image with frames from a video
+  chart FILE|- [--theme NAME|#HEX] [--light]
+                                    draw a chart or graphic from a json spec and print the png's path. it also says what to fix
+  chart help [KIND]                 how a spec looks: bars, line, donut, progress, scatter, heatmap, calendar, timeline, stats, compare, ranking, flow, sheet, custom`;
 
 const uploadUsage = "\n  upload FILE [--name NAME]         put a file on the owner's server and print its public link. only when they ask for it";
 
@@ -126,6 +129,8 @@ const options = {
   height: { type: "string" },
   seconds: { type: "string" },
   count: { type: "string" },
+  theme: { type: "string" },
+  light: { type: "boolean" },
 } as const;
 
 const channelOf = (value: string | undefined, fallback: Channel = "private"): Channel => {
@@ -338,6 +343,12 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
       return recordScreen(config.homeDir, count(values.seconds, 10, 60));
     case "frames":
       return contactSheet(config.homeDir, file(need(positionals[0], "video path")), count(values.count, 9, 25));
+    case "chart": {
+      const target = need(positionals[0], "spec file, or - to read it from stdin");
+      const { chartHelp, makeChart } = await import("./charts/command.ts");
+      if (target === "help") return chartHelp(positionals[1]);
+      return makeChart({ home: config.homeDir, t3Home: config.t3Home, color: config.chartColor }, { path: target === "-" ? null : file(target), stdin: input.stdin, theme: values.theme, light: values.light ?? false });
+    }
     default:
       throw new Error(`Unknown command "${name}".\n\n${usageText(Boolean(config.upload))}`);
   }

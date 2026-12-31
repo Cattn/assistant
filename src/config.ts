@@ -53,6 +53,7 @@ export const config = {
     perPersonPer10Min: number("GUEST_PER_PERSON_PER_10_MIN", 15),
     perHour: number("GUEST_PER_HOUR", 80),
   },
+  chartColor: text("CHART_COLOR"),
   digestMinutes: number("DIGEST_MINUTES", 30),
   upload,
   uploadUnfinished: !upload && uploadParts.some(Boolean),

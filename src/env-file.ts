@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { parseChoice } from "./brain/model.ts";
+import { sourceColor } from "./charts/presets.ts";
 
 export const secretNames = new Set(["DISCORD_TOKEN"]);
 
@@ -28,6 +29,7 @@ const check = (name: string, value: string): void => {
   if (name === "OWNER_ID" && !looksLikeUserId(value)) throw new Error("OWNER_ID is a long number, not a name.");
   if (numbers.has(name) && !/^\d+(\.\d+)?$/.test(value)) throw new Error(`${name} has to be a number.`);
   if (name === "BRAIN_DEFAULT" || name === "BRAIN_SPARE") parseChoice(value);
+  if (name === "CHART_COLOR") sourceColor(value);
 };
 
 export const saveSetting = (folder: string, name: string, value: string): void => {

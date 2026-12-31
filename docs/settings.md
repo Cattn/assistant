@@ -34,6 +34,12 @@ You can edit the file, or run `node scripts/setup.ts set NAME VALUE`. `npm run s
 | `GUEST_PER_PERSON_PER_10_MIN` | 15 | answers per person in 10 minutes |
 | `GUEST_PER_HOUR` | 80 | answers per hour for everyone together |
 
+## Charts
+
+| Setting | Default | |
+|---|---|---|
+| `CHART_COLOR` | `#2b7a82` | the color that [charts](charts.md) get all their colors from. A hex color, or `Maple Rose`, `Terracotta`, `Amber Gold`, `Forest Sage`, `Ocean Teal` (the default), `Cobalt Blue`, `Indigo Iris` or `Plum Violet` |
+
 ## Folders and port
 
 | Setting | Default | |

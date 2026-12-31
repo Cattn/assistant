@@ -18,6 +18,7 @@ Tested on NixOS without a screen. It needs no desktop:
 
 - T3 Code can run as a server, without the desktop app. The bot uses `~/.t3/bin/t3`, or else the `t3` on `PATH`.
 - Page screenshots use Chrome, Chromium or Edge from `PATH`, or else the copy T3 Code downloads. That copy needs some system libraries, which `t3 browser setup` installs on common distributions.
+- [Charts](charts.md) use the same browser. They bring their own font for Latin, Greek and Cyrillic text. Emoji and other scripts come from the system's fonts, so on a server install `fonts-noto-color-emoji`, and `fonts-noto-cjk` for Chinese, Japanese and Korean.
 
 ### NixOS
 

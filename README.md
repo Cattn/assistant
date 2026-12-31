@@ -54,6 +54,7 @@ Waiting doesn't use any of your Claude usage. The brain wakes up when you write,
 
 - [Using it](docs/using-it.md): channels, commands, other people, watchers, limits
 - [Settings](docs/settings.md): every setting, models, usage, upload
+- [Charts](docs/charts.md): the kinds it can draw, and how a spec looks
 - [Compatibility](docs/compatibility.md): T3 Code versions, macOS and Linux
 - [Setup guide for agents](docs/agent-setup.md)
 - [AGENTS.md](AGENTS.md): how the code is laid out, and the rules that keep it safe
@@ -65,6 +66,7 @@ Waiting doesn't use any of your Claude usage. The brain wakes up when you write,
 - "start a thread for that bug in the shop project, and tell me when it's done"
 - "tell me when the build is green"
 - "show me a screenshot of the homepage"
+- "make me a chart of my commits this month"
 - "from now on, keep answers to two sentences"
 
 There's more in [Using it](docs/using-it.md): commands, reminders, other people, and what it does when it was offline.
@@ -88,4 +90,4 @@ Run `git pull`, `npm install` and `npm run service:restart`. If something goes w
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The font in charts is Google Sans Flex, under the [SIL Open Font License](src/charts/fonts/OFL.txt).
