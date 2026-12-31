@@ -37,7 +37,37 @@ function windowTitle(driver: string, id: string, fallback: string) {
 
 const colors = [0x9d91ff, 0xe49372, 0x54c8ae, 0x74abff];
 
-export function usageMessages(report: LimitsReport, now = Date.now()): APIEmbed[][] {
+const firms = new Map([["claudeAgent", "anthropic"], ["codex", "openai"], ["antigravity", "google"]]);
+
+function providerCards(report: LimitsReport) {
+  const providers = [...Object.entries(Object.groupBy(report.accounts, a => a.driver)).map(([driver, accounts]) =>
+    ({ driver, title: driver === "claudeAgent" ? "Claude" : driver.charAt(0).toUpperCase() + driver.slice(1), accounts: accounts! })),
+    ...(report.quotaSources ?? []).map(source => ({
+      driver: "quota", title: source.label, accounts: source.accounts.map(a => ({
+        driver: "quota", displayName: a.label, limits: { checkedAt: source.checkedAt, windows: a.windows },
+      })),
+    }))];
+
+  return providers.map(provider => {
+    const { driver, title } = provider;
+    const names = [label(title), title];
+    if (driver !== "quota") names.push(driver, firms.get(driver) ?? "");
+    return { ...provider, names: [...new Set(names.map(name => name.trim().toLowerCase()).filter(Boolean))] };
+  });
+}
+
+// Cache only names. Autocomplete cannot defer while T3 refreshes.
+export function usageSuggestions(report: LimitsReport, readAt = Date.now()) {
+  const choices = providerCards(report).map(({ title, names }) => ({ name: label(title), names }));
+  return (input: string, now = Date.now()) => {
+    if (now - readAt > 30 * 60000) return [];
+    const query = input.trim().toLowerCase();
+    return choices.filter(c => c.names.some(name => name.includes(query))).slice(0, 25)
+      .map(({ name }) => ({ name, value: name }));
+  };
+}
+
+export function usageMessages(report: LimitsReport, now = Date.now(), provider?: string | null): APIEmbed[][] {
   const cards: APIEmbed[] = [];
   function card(title: string, color: number, blocks: string[]) {
     let description = "";
@@ -51,22 +81,32 @@ export function usageMessages(report: LimitsReport, now = Date.now()): APIEmbed[
     if (description) cards.push({ title, color, description });
   }
 
+  const providers = providerCards(report);
+  const query = provider?.trim().toLowerCase();
+  const selected = query ? providers.find(p => p.names.includes(query)) : undefined;
+  if (query && !selected) {
+    const available = providers.map(p => label(p.title));
+    const lines = [label(provider!) + " isn’t available."];
+    if (!available.length) lines.push("No providers reported.");
+    for (let i = 0; i < available.length; i += 25) lines.push(available.slice(i, i + 25).join(", "));
+    card("Unknown provider", 0xefb451, lines);
+    return paginate(cards);
+  }
+
   const warnings = new Set<string>();
   if (report.refreshFailed) warnings.add("Refresh failed. Showing cached readings.");
   // Notices are free-form provider errors. Keep the source, never forward the error body.
   for (const notice of report.notices) {
     const source = notice.match(/^([\p{L}\p{N} .·’'_-]{1,48}):/u)?.[1];
+    if (selected) {
+      const words = notice.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+      if (!selected.names.some(name => words.includes(name) || source?.toLowerCase() === name)) continue;
+    }
     warnings.add((source ? label(source) : "Source " + (warnings.size + 1)) + " · Limits unavailable");
   }
-  const providers = [...Object.entries(Object.groupBy(report.accounts, a => a.driver)).map(([driver, accounts]) =>
-    ({ driver, title: driver === "claudeAgent" ? "Claude" : driver.charAt(0).toUpperCase() + driver.slice(1), accounts: accounts! })),
-    ...(report.quotaSources ?? []).map(source => ({
-      driver: "quota", title: source.label, accounts: source.accounts.map(a => ({
-        driver: "quota", displayName: a.label, limits: { checkedAt: source.checkedAt, windows: a.windows },
-      })),
-    }))];
-
-  for (const [i, { driver, title, accounts }] of providers.entries()) {
+  for (const [i, entry] of providers.entries()) {
+    if (selected && entry !== selected) continue;
+    const { driver, title, accounts } = entry;
     const blocks: string[] = [];
     for (const { window, rows, left, pace, next, numbers } of pool(driver, accounts, now)) {
       const summary = [next && "↻ +" + next.gain + "% in " + duration(next.at - now), pace].filter(Boolean).join("  ·  ");
@@ -87,6 +127,10 @@ export function usageMessages(report: LimitsReport, now = Date.now()): APIEmbed[
   }
   if (!cards.length) warnings.add("No limits reported. Check usage access or add a hub in T3 Code.");
   if (warnings.size) card("⚠  Usage notices", 0xefb451, [...warnings]);
+  return paginate(cards);
+}
+
+function paginate(cards: APIEmbed[]): APIEmbed[][] {
   const messages: APIEmbed[][] = [];
   let size = 0;
   for (const embed of cards) {

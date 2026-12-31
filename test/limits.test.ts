@@ -1,6 +1,9 @@
+import { Events, type Interaction } from "discord.js";
+import { registerSlash } from "../src/discord/slash.ts";
+import { fakeDiscord, ownerId, strangerId } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { usageMessages } from "../src/discord/usage.ts";
+import { usageMessages, usageSuggestions } from "../src/discord/usage.ts";
 import { pool, type LimitAccount } from "../src/t3/limits.ts";
 
 const now = Date.parse("2026-12-01T12:00Z");
@@ -88,4 +91,59 @@ test("blank names fall back to initials and out-of-range balances stay bounded",
   a.displayName = "  ";
   const text = JSON.stringify(usageMessages({ accounts: [a], notices: [] }, now));
   assert.match(text, /\+100%.*TE.*\*\*0%/);
+});
+
+const report = {
+  accounts: [account(12), account(60, undefined, "claudeAgent"), account(20), account(40, undefined, "antigravity"), account(30, undefined, "otherAI")],
+  notices: ["Home: Codex did not answer", "Office: Claude did not answer", "Unknown: timeout"],
+  refreshFailed: true,
+};
+
+test("provider selection keeps the full card, matching warnings and refresh status", () => {
+  const full = usageMessages(report, now).flat();
+  for (const [query, title] of [[" OpenAI ", "Codex"], ["ANTHROPIC", "Claude"], ["Google", "Antigravity"], ["otherai", "OtherAI"], ["clAUde", "Claude"]] as const) {
+    const cards = usageMessages(report, now, query).flat();
+    assert.equal(cards.length, 2);
+    assert.deepEqual(cards[0], full.find(c => c.title === title));
+    const warnings = cards[1]!.description!;
+    assert.match(warnings, /Refresh failed/);
+    assert.equal(warnings.includes("Home"), title === "Codex");
+    assert.equal(warnings.includes("Office"), title === "Claude");
+    assert.doesNotMatch(warnings, /Unknown/);
+  }
+  const unknown = usageMessages(report, now, "**bad** <@123>").flat()[0]!;
+  assert.equal(unknown.title, "Unknown provider");
+  assert.doesNotMatch(unknown.description!, /@|\*\*bad/);
+  assert.match(unknown.description!, /Codex, Claude, Antigravity, OtherAI/);
+});
+
+test("suggestions expire, support aliases and respect Discord's choice limit", () => {
+  const suggest = usageSuggestions(report, now);
+  assert.deepEqual(suggest("ope", now), [{ name: "Codex", value: "Codex" }]);
+  assert.deepEqual(suggest("", now + 31 * 60000), []);
+  const many = Array.from({ length: 35 }, (_, i) => account(10, undefined, "driver" + i));
+  assert.equal(usageSuggestions({ accounts: many, notices: [] })("").length, 25);
+  assert.match(JSON.stringify(usageMessages({ accounts: many, notices: [] }, now, "missing")), /Driver34/);
+});
+
+test("only the owner can autocomplete and typing a provider works with a cold cache", async () => {
+  const { gateway, store } = fakeDiscord();
+  let reads = 0;
+  await registerSlash({
+    gateway, store, ownerId, log: assert.fail, usage: async () => { reads++; return report; },
+    threads: async () => "", machines: async () => [], activity: async () => "", watchers: () => "",
+    status: () => "", fresh: async () => {},
+  });
+  const send = (user: string, autocomplete: boolean) => new Promise<unknown>(resolve => {
+    gateway.client.emit(Events.InteractionCreate, {
+      user: { id: user }, commandName: "usage", options: { getFocused: () => "goog", getString: () => "anthropic" },
+      isAutocomplete: () => autocomplete, isStringSelectMenu: () => false, isButton: () => false,
+      isChatInputCommand: () => true, respond: resolve, deferReply: async () => {}, editReply: resolve,
+    } as unknown as Interaction);
+  });
+  assert.deepEqual(await send(ownerId, true), []);
+  assert.match(JSON.stringify(await send(ownerId, false)), /"title":"Claude"/);
+  assert.deepEqual(await send(strangerId, true), []);
+  assert.deepEqual(await send(ownerId, true), [{ name: "Antigravity", value: "Antigravity" }]);
+  assert.equal(reads, 1);
 });

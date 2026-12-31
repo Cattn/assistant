@@ -1,4 +1,4 @@
-import { usageMessages } from "./usage.ts";
+import { usageMessages, usageSuggestions } from "./usage.ts";
 import type { LimitsReport } from "../t3/limits.ts";
 import {
   ActionRowBuilder, ChannelType, type ChatInputCommandInteraction, Events, type Guild, type Interaction, MessageFlags, OverwriteType, PermissionFlagsBits, SlashCommandBuilder, StringSelectMenuBuilder, type StringSelectMenuInteraction, type TextChannel,
@@ -38,7 +38,8 @@ const commands = [
     .addChannelOption((option) => option.setName("secret").setDescription("Existing channel only you can see").addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder().setName("threads").setDescription("T3 threads: needs you, working, inactive, recently settled"),
   new SlashCommandBuilder().setName("activity").setDescription("Recent commits and PRs"),
-  new SlashCommandBuilder().setName("usage").setDescription("T3 Code usage limits, account balances and resets"),
+  new SlashCommandBuilder().setName("usage").setDescription("T3 Code usage limits, account balances and resets")
+    .addStringOption(option => option.setName("provider").setDescription("Show only this provider").setAutocomplete(true)),
   new SlashCommandBuilder().setName("watchers").setDescription("What the bot is watching for, and its reminders")
     .addStringOption((option) => option.setName("stop").setDescription("A watcher to stop, or all")),
   new SlashCommandBuilder().setName("trust").setDescription("Set how much someone is trusted")
@@ -140,7 +141,14 @@ export const registerSlash = async (deps: SlashDeps): Promise<void> => {
     });
   };
 
+  let suggest: ReturnType<typeof usageSuggestions> = () => [];
+
   const handle = async (interaction: Interaction): Promise<void> => {
+    if (interaction.isAutocomplete() && interaction.commandName === "usage") {
+      const choices = interaction.user.id === deps.ownerId ? suggest(interaction.options.getFocused()) : [];
+      await interaction.respond(choices);
+      return;
+    }
     if (interaction.isStringSelectMenu() && interaction.customId === menuId) {
       if (interaction.user.id !== deps.ownerId) return void (await interaction.reply({ content: "not yours to pick", flags: MessageFlags.Ephemeral }));
       return showMachine(interaction);
@@ -162,7 +170,10 @@ export const registerSlash = async (deps: SlashDeps): Promise<void> => {
       if (links.length) return void (await interaction.editReply({ content: "which machine?", components: [machineMenu(links)] }));
     }
     if (interaction.commandName === "usage") {
-      const messages = await deps.usage().then(report => usageMessages(report)).catch(() => null);
+      const messages = await deps.usage().then(report => {
+        suggest = usageSuggestions(report);
+        return usageMessages(report, Date.now(), interaction.options.getString("provider"));
+      }).catch(() => null);
       if (!messages) return void (await interaction.editReply({ content: "Could not read usage limits from T3 Code." }));
       for (const [index, embeds] of messages.entries()) {
         const reply = { embeds, allowedMentions: { parse: [] } };

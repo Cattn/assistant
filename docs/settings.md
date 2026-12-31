@@ -55,6 +55,8 @@ The bot reads usage from the hub in T3 Code's usage settings. It goes through T3
 
 The owner-only `/usage` view reads `t3 usage limits` after asking T3 to refresh. It includes native accounts and all hubs and quota sources reported by the local server, independently of `USAGE_HUB`. The CLI cannot include separate reports from linked servers, so totals and account names can differ from a multi-machine Limits screen.
 
+Use `/usage` for every card or type a provider name in the optional `provider` field. Names ignore case. Anthropic selects Claude, OpenAI selects Codex, and Google selects Antigravity. Only the owner gets suggestions, drawn from the last successful command for 30 minutes. You can type a name before suggestions are available.
+
 Each numbered bar shows the balance left. The vertical line marks even spending. Pace compares spending against elapsed time for accounts with clocks, with a five percentage point margin. T3's known plan weights apply when all plans in a window are comparable. The refill is the next positive contribution to the pool. A passed reset keeps the last reading until T3 reports a new one. Readings older than three hours are marked stale. Names fall back to initials, and source errors omit raw error details.
 
 ### When Claude runs out
