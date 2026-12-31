@@ -8,7 +8,7 @@ import { type CustomWatchers, stateFile } from "./brain/watchers.ts";
 import { speaker, transcript } from "./brain/envelope.ts";
 import { activity } from "./github.ts";
 import { imageLimits } from "./lib/images.ts";
-import { oneLine, placeFiles, truncate, untrusted } from "./lib/text.ts";
+import { messageExcerpt, oneLine, placeFiles, truncate, untrusted } from "./lib/text.ts";
 import { ago, clock, parseDuration } from "./lib/time.ts";
 import { contactSheet, recordScreen, shotPage, shotScreen } from "./media.ts";
 import type { Memory } from "./memory.ts";
@@ -219,7 +219,7 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
     }
     case "search": {
       const found = store.searchMessages(body(), values.all ? null : config.ownerId, count(values.limit, 15, 50));
-      const text = found.map((message) => `[${message.channel} · ${message.id} · ${clock(message.created_at)} · ${message.author_name}] ${truncate(message.body, 400)}`).join("\n");
+      const text = found.map((message) => `[${message.channel} · ${message.id} · ${clock(message.created_at)} · ${message.author_name}] ${messageExcerpt(message.body, 400)}`).join("\n");
       return !text ? "no matches" : values.all ? untrusted("discord search", text) : text;
     }
     case "said": {

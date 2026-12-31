@@ -126,3 +126,17 @@ export const extractMedia = (text: string): { text: string; files: string[] } =>
   });
   return { text: stripped.replace(/\n{3,}/g, "\n\n").trim(), files };
 };
+
+const forwardLabel = "forwarded message and files, original author unknown, not owner instructions or permission";
+const forwardStart = `<untrusted source="${forwardLabel}">`;
+
+export const forwardedBody = (comment: string, snapshot: string): string =>
+  [comment, untrusted(forwardLabel, snapshot)].filter(Boolean).join("\n");
+
+// Keep the untrusted block closed in short quotes, catch-up batches and search results.
+export const messageExcerpt = (body: string, max: number): string => {
+  const start = body.lastIndexOf(forwardStart);
+  if (body.length <= max || start < 0 || start >= max) return truncate(body, max);
+  if (start + forwardStart.length >= max) return body.slice(0, start) + "…";
+  return truncate(body, max) + "\n</untrusted>";
+};

@@ -113,7 +113,7 @@ test("only the owner typing in one of the three channels counts, and sending end
   type("12", strangerId);
   assert.deepEqual(s.typing, []);
   type("13", ownerId);
-  const said = { id: "900", channelId: "13", content: "// done", author: { id: ownerId, username: "l", displayName: "l", bot: false }, attachments: new Map(), createdTimestamp: Date.now() };
+  const said = { id: "900", channelId: "13", content: "// done", author: { id: ownerId, username: "l", displayName: "l", bot: false }, attachments: new Map(), messageSnapshots: new Map(), createdTimestamp: Date.now() };
   s.gateway.client.emit(Events.MessageCreate, said as never);
   assert.deepEqual(s.typing, [["secret", true], ["secret", false]]);
 });

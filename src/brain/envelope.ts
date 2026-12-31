@@ -1,7 +1,7 @@
 import { type Channel, type Person, relayAuthor, type RelayedNote, type Store, type StoredMessage, type Talk } from "../db.ts";
 import { missedAfter, type OwnerArrival, type PersonArrival } from "../discord/intake.ts";
 import type { SavedImages } from "../lib/images.ts";
-import { oneLine, truncate, untrusted } from "../lib/text.ts";
+import { messageExcerpt, oneLine, truncate, untrusted } from "../lib/text.ts";
 import { ago, clock } from "../lib/time.ts";
 
 const noteWindow = 24 * 3_600_000;
@@ -32,7 +32,7 @@ const imageLines = ({ files, skipped }: SavedImages): string[] => [...files.map(
 const personQuote = (store: Store, ownerId: string, person: Person, id: string): string => {
   const message = store.message(id);
   if (message?.channel !== "public") return `(replying to message ${id})`;
-  const body = truncate(message.body, 600);
+  const body = messageExcerpt(message.body, 600);
   if (message.sender === "brain") return `(replying to your public post ${id})\n${untrusted("your public post, quoted", body)}`;
   if (message.is_bot) return `(replying to the bot's public message ${id})\n${untrusted("public bot message", body)}`;
   if (message.author_id === ownerId) return `(replying to an earlier public message ${id} from the owner)\n${untrusted("earlier message, quoted", body)}`;
@@ -59,7 +59,7 @@ export const personMessages = (deps: { store: Store; ownerId: string; ownerName:
       return [
         `public message ${message.id} · ${clock(message.created_at)}${late ? ` · sent ${ago(message.created_at)}` : ""}`,
         message.reply_to ? personQuote(store, ownerId, person, message.reply_to) : "",
-        untrusted(personLabel(person), truncate(message.body, max)),
+        untrusted(personLabel(person), messageExcerpt(message.body, max)),
         message.body.length > max ? `(cut short, \`show ${message.id}\` has all of it)` : "",
         ...imageLines(arrival),
       ];
@@ -86,7 +86,7 @@ export const relayedNote = (note: { person: Person; text: string; noteId: string
 const quote = (store: Store, ownerId: string, id: string): string => {
   const message = store.message(id);
   if (!message) return `(replying to message ${id})`;
-  const body = truncate(message.body, 600);
+  const body = messageExcerpt(message.body, 600);
   if (message.author_id === ownerId) return `(replying to their own message ${id}: "${body}")`;
   if (message.author_id === relayAuthor) {
     const relay = store.relay(id);
@@ -104,7 +104,7 @@ const block = (store: Store, ownerId: string, arrival: OwnerArrival, max: number
   const cut = message.body.length > max;
   return [
     `[${message.channel} · msg ${message.id} · ${clock(message.created_at)}${late ? ` · sent ${ago(message.created_at)}` : ""}]`,
-    truncate(message.body, max),
+    messageExcerpt(message.body, max),
     cut ? `(cut short, \`show ${message.id}\` has all of it)` : "",
     message.reply_to ? quote(store, ownerId, message.reply_to) : "",
     ...files.map((file) => `(attached: ${file})`),
@@ -143,7 +143,7 @@ export const withdrawnMessage = (message: StoredMessage): string => [
 
 export const ownerReaction = (store: Store, channel: Channel, messageId: string, emoji: string): string => {
   const message = store.message(messageId);
-  const body = message ? `: "${truncate(message.body, 300)}"` : "";
+  const body = message ? `: "${messageExcerpt(message.body, 300)}"` : "";
   return `[reaction · ${channel}] they reacted ${emoji} to your message ${messageId}${body}\nif it answers something you asked, act on it. otherwise NO_REPLY.`;
 };
 

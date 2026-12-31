@@ -188,7 +188,7 @@ test("only real edits by people reach the intake", async () => {
   const update = async (values: object) => {
     gateway.client.emit(Events.MessageUpdate, {} as never, {
       id: "5", channelId: "11", content: "new", editedTimestamp: 1, author: { id: ownerId, username: "l", displayName: "l", bot: false },
-      attachments: new Map(), createdTimestamp: Date.now(), ...values,
+      attachments: new Map(), messageSnapshots: new Map(), createdTimestamp: Date.now(), ...values,
     } as never);
     await new Promise((resolve) => setImmediate(resolve));
   };
