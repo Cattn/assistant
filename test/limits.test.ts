@@ -22,10 +22,13 @@ test("plan weights, Codex slot aliases and unknown plan fallback", () => {
   assert.equal(p?.left, 60);
   assert.equal(p?.pace, "Under pace");
   assert.equal(p?.next?.gain, 15);
+  assert.equal(p?.ideal, 40);
+  assert.match(JSON.stringify(usageMessages({ accounts: [a, b], notices: [] }, now)), /Under pace • Ideal 40%/);
   b.plan = undefined;
   assert.equal(pool("codex", [a, b], now)[0]?.pace, "On pace");
   b.limits.windows[0]!.resetsAt = undefined;
-  assert.equal(pool("codex", [a, b], now)[0]?.pace, "Ahead of pace");
+  const [mixed] = pool("codex", [a, b], now);
+  assert.deepEqual([mixed?.pace, mixed?.left, mixed?.ideal], ["Ahead of pace", 40, 55]);
 });
 
 test("weekly exhaustion hides session availability and delays its refill", () => {
@@ -34,6 +37,7 @@ test("weekly exhaustion hides session availability and delays its refill", () =>
   const [p] = pool("codex", [a], now);
   assert.equal(p?.left, 0);
   assert.equal(p?.pace, null);
+  assert.equal(p?.ideal, null);
   assert.deepEqual(p?.next, { at: Date.parse(iso(10)), gain: 100 });
 });
 

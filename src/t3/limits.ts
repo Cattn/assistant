@@ -64,12 +64,14 @@ type Member = ReturnType<typeof member>;
 
 function combine(rows: Member[], now: number) {
   const equal = rows.some(row => row.weight === undefined);
-  let total = 0, timed = 0, spent = 0, elapsed = 0;
+  let total = 0, timed = 0, spent = 0, elapsed = 0, even = 0;
   const values: number[] = [];
   for (const row of rows) {
     const weight = equal ? 1 : row.weight!;
     total += weight;
     values.push(row.used * weight);
+    // An account without a clock has no pace, so it counts as being where it should be.
+    even += (row.elapsed === null ? row.used : row.elapsed * 100) * weight;
     if (row.elapsed !== null) {
       timed += weight;
       spent += row.used * weight;
@@ -85,9 +87,10 @@ function combine(rows: Member[], now: number) {
   }
   const gap = spent / timed - elapsed / timed * 100;
   const pace = !timed ? null : gap > 5 ? "Ahead of pace" : gap < -5 ? "Under pace" : "On pace";
+  const ideal = !timed ? null : Math.round(100 - clamp(even / total));
   const next = rows.map(row => ({ at: row.at, gain: Math.round(row.refill * (equal ? 1 : row.weight!) / total) }))
     .filter(r => Number.isFinite(r.at) && r.at > now && r.gain > 0).sort((a, b) => a.at - b.at)[0];
-  return { left: Math.round(100 - clamp((sum + correction) / total)), pace, next, rows };
+  return { left: Math.round(100 - clamp((sum + correction) / total)), pace, ideal, next, rows };
 }
 
 function order(driver: string, w: LimitWindow) {

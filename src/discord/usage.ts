@@ -108,8 +108,8 @@ export function usageMessages(report: LimitsReport, now = Date.now(), provider?:
     if (selected && entry !== selected) continue;
     const { driver, title, accounts } = entry;
     const blocks: string[] = [];
-    for (const { window, rows, left, pace, next, numbers } of pool(driver, accounts, now)) {
-      const summary = [next && "↻ +" + next.gain + "% in " + duration(next.at - now), pace].filter(Boolean).join("  ·  ");
+    for (const { window, rows, left, pace, ideal, next, numbers } of pool(driver, accounts, now)) {
+      const summary = [next && "↻ +" + next.gain + "% in " + duration(next.at - now), pace && pace + " • Ideal " + ideal + "%"].filter(Boolean).join("  ·  ");
       const heading = "**" + label(windowTitle(driver, window.id, window.label)) + "  ·  " + left + "% left**" + (summary ? "\n" + summary : "");
       for (let start = 0; start < rows.length; start += 5) {
         const batch = rows.slice(start, start + 5);
