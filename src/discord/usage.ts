@@ -35,6 +35,9 @@ function windowTitle(driver: string, id: string, fallback: string) {
   return (match[1] === "gemini" ? "Gemini Models" : "Claude and GPT models") + (match[2] === "5h" ? " · 5-hour" : " · Weekly");
 }
 
+// Five bars fit on a phone. A block has to stay under Discord's 4096 characters.
+const barsPerLine = 5;
+const accountsPerBlock = 20;
 const colors = [0x9d91ff, 0xe49372, 0x54c8ae, 0x74abff];
 
 const firms = new Map([["claudeAgent", "anthropic"], ["codex", "openai"], ["antigravity", "google"]]);
@@ -110,17 +113,21 @@ export function usageMessages(report: LimitsReport, now = Date.now(), provider?:
     const blocks: string[] = [];
     for (const { window, rows, left, pace, ideal, next, numbers } of pool(driver, accounts, now)) {
       const summary = [next && "↻ +" + next.gain + "% in " + duration(next.at - now), pace && pace + " • Ideal " + ideal + "%"].filter(Boolean).join("  ·  ");
-      const heading = "**" + label(windowTitle(driver, window.id, window.label)) + "  ·  " + left + "% left**" + (summary ? "\n" + summary : "");
-      for (let start = 0; start < rows.length; start += 5) {
-        const batch = rows.slice(start, start + 5);
-        const width = Math.max(3, Math.floor(27 / batch.length) - 4);
-        const segments = batch.map(r => numbers.get(r.account) + bar(r.used, r.elapsed, width));
+      const name = label(windowTitle(driver, window.id, window.label));
+      const heading = "**" + name + "  ·  " + left + "% left**" + (summary ? "\n" + summary : "");
+      const width = Math.max(3, Math.floor(27 / Math.min(rows.length, barsPerLine)) - 4);
+      for (let start = 0; start < rows.length; start += accountsPerBlock) {
+        const batch = rows.slice(start, start + accountsPerBlock);
+        const bars: string[] = [];
+        for (let i = 0; i < batch.length; i += barsPerLine) {
+          bars.push("`" + batch.slice(i, i + barsPerLine).map(r => numbers.get(r.account) + bar(r.used, r.elapsed, width)).join(" ") + "`");
+        }
         const lines = batch.map(({ account, used, at }) => {
           const stale = !(Date.parse(account.limits.checkedAt) >= now - 3 * 3600000);
           const clock = Number.isFinite(at) ? "  ↻ " + duration(at - now) : "";
           return "`" + numbers.get(account) + "` " + accountName(account) + "  **" + Math.round(100 - used) + "%**" + clock + (stale ? "  ⚠ stale" : "");
         });
-        blocks.push([heading, "`" + segments.join(" ") + "`", ...lines].join("\n"));
+        blocks.push([start ? "**" + name + "  ·  continued**" : heading, ...bars, ...lines].join("\n"));
       }
     }
     card(label(title), colors[i % colors.length]!, blocks);

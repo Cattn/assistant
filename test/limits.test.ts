@@ -76,6 +76,20 @@ test("all accounts survive Discord pagination", () => {
   }
 });
 
+test("more than five accounts share one heading, with the bars on more lines", () => {
+  const many = (n: number) => usageMessages({ accounts: Array.from({ length: n }, (_, i) => ({ ...account(i), displayName: "Row-" + i })), notices: [] }, now)[0]![0]!.description!.split("\n");
+  const seven = many(7);
+  assert.equal(seven.filter(line => line.includes("% left")).length, 1);
+  assert.match(seven[2]!, /^`1.* 5[^ ]*`$/);
+  assert.match(seven[3]!, /^`6[^ ]* 7[^ ]*`$/);
+  assert.equal(seven.filter(line => line.includes("Row-")).length, 7);
+  const long = many(45);
+  assert.equal(long.filter(line => line.includes("% left")).length, 1);
+  assert.equal(long.filter(line => line.includes("continued")).length, 2);
+  assert.equal(long.filter(line => line.includes("Row-")).length, 45);
+  assert.ok(long.join("\n").length <= 4096);
+});
+
 test("Cursor suppresses a redundant total and keeps the model breakdown", () => {
   const a = account(25, undefined, "cursor");
   const w = a.limits.windows[0]!;
