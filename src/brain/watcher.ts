@@ -106,14 +106,15 @@ export class ThreadWatcher {
     if (thread.settled) this.deps.store.unwatch(watch.thread_id);
   }
 
-  private report({ note, environment, environment_label }: Watch, thread: ThreadInfo, text: string): string {
+  private report({ thread_id, note, environment, environment_label }: Watch, thread: ThreadInfo, text: string): string {
     const title = oneLine(thread.title, 100);
+    const prs = thread.prs.map((pr) => `${oneLine(pr.url, 200)} (${oneLine(pr.state, 20)})`).join(", ");
     return [
       environment
-        ? `[thread ${describe[thread.state]}] ${thread.threadId} on the linked machine ${oneLine(environment_label, 60)} (environmentId ${environment})\n${untrusted("thread title", title)}`
-        : `[thread ${describe[thread.state]}] "${title}" (${thread.threadId})`,
+        ? `[thread ${describe[thread.state]}] ${thread_id} on the linked machine ${oneLine(environment_label, 60)} (environmentId ${environment})\n${untrusted("thread title", title)}`
+        : `[thread ${describe[thread.state]}] "${title}" (${thread_id})`,
       note ? `your note when you started watching it: ${note}` : "",
-      thread.prs.length ? `prs: ${thread.prs.map((pr) => `${pr.url} (${pr.state})`).join(", ")}` : "",
+      prs ? (environment ? `prs:\n${untrusted("thread prs", prs)}` : `prs: ${prs}`) : "",
       text ? `its last message:\n${untrusted("agent thread", truncate(text, 2_500))}` : "",
       "tell them what matters in your own words, or NO_REPLY if it isn't worth a message.",
     ].filter(Boolean).join("\n");
