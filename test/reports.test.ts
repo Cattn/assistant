@@ -15,7 +15,7 @@ const setup = (secret = true) => {
   const sent: { target: Channel; body: string }[] = [];
   const push = (target: Channel, body: string): void => void sent.push({ target, body });
   const reader = { thread: (id: string) => threads.get(id) ?? null, threads: () => [...threads.values()], finalText: () => "all done" };
-  const watcher = new ThreadWatcher({ store, reader, digestMinutes: 0, brainThread: () => null, emit: push });
+  const watcher = new ThreadWatcher({ store, reader, digestMinutes: 0, linked: { linkedThread: async () => null }, brainThread: () => null, emit: push });
   const deps = { config: { homeDir: "", t3Home: "", ownerId }, store, chat: new FakeChat(), reader, brainThread: () => null, report: push } as unknown as CommandDeps;
   const run = (...argv: string[]): Promise<string> => runCommand(deps, { argv, stdin: "", cwd: "" });
   const finish = (id: string, runId = `run-${id}`): void => {
@@ -71,6 +71,6 @@ test("an older database keeps its watches and gets the channel column", () => {
   old.exec("CREATE TABLE watches (thread_id TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', last_key TEXT NOT NULL DEFAULT ''); INSERT INTO watches VALUES ('t1', 'a note', 'k')");
   old.close();
   const store = new Store(file);
-  assert.deepEqual(store.watches().map((watch) => ({ ...watch })), [{ thread_id: "t1", note: "a note", last_key: "k", target: "private" }]);
+  assert.deepEqual(store.watches().map((watch) => ({ ...watch })), [{ thread_id: "t1", note: "a note", last_key: "k", target: "private", environment: "", environment_label: "" }]);
   store.close();
 });

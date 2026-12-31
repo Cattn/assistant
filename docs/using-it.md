@@ -27,7 +27,7 @@ Only you can use these.
 
 | Command | |
 |---|---|
-| `/threads` | needs you, working, inactive, recently settled |
+| `/threads` | needs you, working, inactive, recently settled, for one machine or all of them |
 | `/activity` | recent commits and PRs |
 | `/usage` | Claude and Codex usage and pace |
 | `/watchers` | what it's watching for, and its reminders. `stop` ends one, or `all` |
@@ -102,6 +102,17 @@ Any other agent can report in too, from this folder:
 node src/cli.ts tell "the deploy is done"
 node src/cli.ts tell --channel secret "the audit is done"
 ```
+
+### Threads on your other machines
+
+If you linked other machines to this one in T3 Code (`t3 environment list` shows them), the assistant can work with threads there too. Name the machine: "start a thread on studio that updates the site", "what is running on studio?", "tell me when that one is done".
+
+- It works through T3 Code's links, with the access you gave each one. A read-only link can only be looked at.
+- It only starts, messages or stops things there when you ask. Nobody else can ask for that, trusted or not.
+- It hears within about 30 seconds when a thread it watches there finishes, fails or needs input. If a machine doesn't answer for 30 minutes, it hears that once, and the watch goes on when the machine is back.
+- `/threads` asks which machine you want, or all of them, and you can switch under the list. It says which machines didn't answer. For that, the bot signs in to T3 Code on this machine as `Discord assistant (read only)`. You can revoke it under **Settings → Sharing & access**, and the bot signs in again when it needs to.
+- The summary of threads you start yourself only covers this machine.
+- Links expire. An expired one can be missing from `/threads` without a note. Renew it in T3 Code.
 
 ## Watchers and reminders
 

@@ -1,17 +1,24 @@
 import {
-  ChannelType, type ChatInputCommandInteraction, Events, type Guild, type Interaction, MessageFlags, OverwriteType, PermissionFlagsBits, SlashCommandBuilder, type TextChannel,
+  ActionRowBuilder, ChannelType, type ChatInputCommandInteraction, Events, type Guild, type Interaction, MessageFlags, OverwriteType, PermissionFlagsBits, SlashCommandBuilder, StringSelectMenuBuilder, type StringSelectMenuInteraction, type TextChannel,
 } from "discord.js";
 import type { Store, Tier } from "../db.ts";
 import { errorText } from "../lib/log.ts";
-import { chunkMarkdown } from "../lib/text.ts";
+import { chunkMarkdown, oneLine } from "../lib/text.ts";
 import { ago } from "../lib/time.ts";
+import type { LinkedEnvironment } from "../t3/linked.ts";
 import { type Gateway, visibleToOthers } from "./gateway.ts";
+
+export const allMachines = "all";
+export const thisMachine = "here";
+const menuId = "threads:machine";
+const maxOptions = 25;
 
 export interface SlashDeps {
   gateway: Gateway;
   store: Store;
   ownerId: string;
-  threads: () => string;
+  threads: (machine: string) => Promise<string>;
+  machines: () => Promise<LinkedEnvironment[]>;
   activity: () => Promise<string>;
   usage: () => Promise<string>;
   watchers: (stop: string | null) => string;
@@ -39,6 +46,22 @@ const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Is everything running"),
   new SlashCommandBuilder().setName("fresh").setDescription("Save memory and clear the thread's context"),
 ].map((command) => command.setDefaultMemberPermissions(PermissionFlagsBits.Administrator).toJSON());
+
+export const machineMenu = (links: LinkedEnvironment[], picked: string | null = null): ActionRowBuilder<StringSelectMenuBuilder> => {
+  const shared = (label: string): boolean => links.filter((link) => link.label === label).length > 1;
+  const options = [
+    { label: "All machines", value: allMachines },
+    { label: "This machine", value: thisMachine, description: "where the bot runs" },
+    ...links.map((link) => ({
+      label: oneLine(link.label, 90) || "unnamed", value: link.environmentId,
+      ...(shared(link.label) ? { description: `id ${link.environmentId.slice(0, 8)}` } : {}),
+    })),
+  ].slice(0, maxOptions);
+  return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+    new StringSelectMenuBuilder().setCustomId(menuId).setPlaceholder("Pick a machine")
+      .addOptions(options.map((option) => ({ ...option, default: option.value === picked }))),
+  );
+};
 
 const lockToOwner = async (channel: TextChannel, guild: Guild, ownerId: string, botId: string): Promise<void> => {
   await channel.permissionOverwrites.set([
@@ -98,7 +121,28 @@ export const registerSlash = async (deps: SlashDeps): Promise<void> => {
     return [`private: <#${gateway.channelId("private")}>`, `public: <#${gateway.channelId("public")}> (anyone can talk to me there, no ping needed)`, `secret: <#${gateway.channelId("secret")}> (only you)`, ...notes].join("\n");
   };
 
+  const showMachine = async (interaction: StringSelectMenuInteraction): Promise<void> => {
+    const picked = interaction.values[0] ?? allMachines;
+    await interaction.update({ content: "looking...", embeds: [], components: [] });
+    const [text, links] = await Promise.all([
+      deps.threads(picked).catch((error) => `that failed: ${errorText(error)}`),
+      deps.machines().catch(() => []),
+    ]);
+    const [shown = "nothing", ...rest] = chunkMarkdown(text, 4_000);
+    const name = picked === allMachines ? "All machines" : picked === thisMachine ? "This machine" : links.find((link) => link.environmentId === picked)?.label ?? "That machine";
+    await interaction.editReply({
+      content: "",
+      embeds: [{ title: oneLine(name, 100), description: shown, ...(rest.length ? { footer: { text: "cut off here. pick one machine to see more" } } : {}) }],
+      components: links.length ? [machineMenu(links, picked)] : [],
+      allowedMentions: { parse: [] },
+    });
+  };
+
   const handle = async (interaction: Interaction): Promise<void> => {
+    if (interaction.isStringSelectMenu() && interaction.customId === menuId) {
+      if (interaction.user.id !== deps.ownerId) return void (await interaction.reply({ content: "not yours to pick", flags: MessageFlags.Ephemeral }));
+      return showMachine(interaction);
+    }
     if (interaction.isButton() && interaction.customId.startsWith("trust:")) {
       if (interaction.user.id !== deps.ownerId) return void (await interaction.reply({ content: "not yours to press", flags: MessageFlags.Ephemeral }));
       const [, tier, userId] = interaction.customId.split(":") as [string, Tier, string];
@@ -111,10 +155,14 @@ export const registerSlash = async (deps: SlashDeps): Promise<void> => {
     if (!interaction.isChatInputCommand()) return;
     if (interaction.user.id !== deps.ownerId) return void (await interaction.reply({ content: "only my owner can use these", flags: MessageFlags.Ephemeral }));
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    if (interaction.commandName === "threads") {
+      const links = await deps.machines().catch(() => []);
+      if (links.length) return void (await interaction.editReply({ content: "which machine?", components: [machineMenu(links)] }));
+    }
     const answer = async (): Promise<string> => {
       switch (interaction.commandName) {
         case "setup": return setup(interaction);
-        case "threads": return deps.threads();
+        case "threads": return deps.threads(thisMachine);
         case "activity": return deps.activity();
         case "usage": return deps.usage();
         case "watchers": return deps.watchers(interaction.options.getString("stop"));

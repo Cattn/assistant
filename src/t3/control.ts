@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ModelChoice, UsageHub } from "../brain/model.ts";
 import { exec, onPath } from "../lib/exec.ts";
+import { type LinkedEnvironment, type LinkedThread, type ThreadSnapshot, toLinkedThread } from "./linked.ts";
 import type { ThreadGroup } from "./reader.ts";
 
 export interface SendReceipt {
@@ -16,6 +17,21 @@ export interface StartOptions {
   message: string;
   choice: ModelChoice;
 }
+
+export class T3Refusal extends Error {
+  readonly reason: string | null;
+
+  constructor(message: string, reason: string | null) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+const refusal = (name: string, cause: unknown): T3Refusal => {
+  const error = Array.isArray(cause) ? (cause as { error?: { reason?: unknown; message?: unknown } }[])[0]?.error : undefined;
+  const detail = typeof error?.message === "string" ? error.message : String(JSON.stringify(cause));
+  return new T3Refusal(`${name} was rejected: ${detail.slice(0, 300)}`, typeof error?.reason === "string" ? error.reason : null);
+};
 
 const parseJson = <T>(output: string): T => {
   const start = output.search(/[[{]/);
@@ -126,7 +142,12 @@ export class T3Control {
     return this.token.value;
   }
 
-  private origin(): string {
+  async pairingCode(): Promise<string> {
+    const output = await this.cli(["auth", "pairing", "create", "--scope", "orchestration:read", "--ttl", "2m", "--label", "Discord assistant (read only)", "--json"]);
+    return parseJson<{ credential: string }>(output).credential;
+  }
+
+  origin(): string {
     const runtime = JSON.parse(readFileSync(join(this.t3Home, "userdata", "server-runtime.json"), "utf8")) as { origin: string };
     return runtime.origin;
   }
@@ -147,6 +168,31 @@ export class T3Control {
       return hubs !== undefined;
     });
     return hubs ?? [];
+  }
+
+  async links(): Promise<LinkedEnvironment[]> {
+    let links: LinkedEnvironment[] = [];
+    await this.request("peerLinks.names", {}, "Listing linked machines", (value) => {
+      links = (value as { links: LinkedEnvironment[] }).links;
+      return true;
+    });
+    return links;
+  }
+
+  async linkedThread(environmentId: string, threadId: string): Promise<LinkedThread | null> {
+    let projection: ThreadSnapshot | undefined;
+    try {
+      await this.request("peerLinks.subscribeThread", { environmentId, threadId, acceptCompactTurnItems: true, acceptCompactItemBodies: true }, "Reading the linked thread", (value) => {
+        const item = value as { kind?: string; projection?: ThreadSnapshot };
+        if (item.kind === "snapshot") projection = item.projection;
+        return projection !== undefined;
+      });
+    } catch (error) {
+      if (error instanceof T3Refusal && error.reason === "thread_not_found") return null;
+      throw error;
+    }
+    if (!projection) throw new Error("The linked machine sent no thread.");
+    return toLinkedThread(projection);
   }
 
   private async request(tag: string, payload: unknown, name: string, until?: (value: unknown) => boolean): Promise<void> {
@@ -178,12 +224,16 @@ export class T3Control {
       socket.onerror = () => finish(new Error("Lost the connection to T3 Code."));
       socket.onclose = () => finish(new Error("T3 Code closed the connection."));
       socket.onmessage = (event) => {
-        const message = JSON.parse(String(event.data)) as { _tag: string; requestId?: string; values?: unknown[]; exit?: { _tag: string; cause?: unknown }; defect?: unknown };
+        const message = JSON.parse(String(event.data)) as { _tag: string; requestId?: string; values?: unknown[]; exit?: { _tag: string; cause?: unknown; value?: unknown }; defect?: unknown };
         if (message._tag === "Ping") socket.send(JSON.stringify({ _tag: "Pong" }));
         else if (message._tag === "Chunk") {
           socket.send(JSON.stringify({ _tag: "Ack", requestId: message.requestId }));
           if (message.values?.some((value) => until?.(value))) finish();
-        } else if (message._tag === "Exit") finish(message.exit?._tag === "Success" ? undefined : new Error(`${name} was rejected: ${JSON.stringify(message.exit?.cause).slice(0, 300)}`));
+        } else if (message._tag === "Exit") {
+          const done = message.exit?._tag === "Success";
+          if (done && message.exit?.value != null) until?.(message.exit.value);
+          finish(done ? undefined : refusal(name, message.exit?.cause));
+        }
         else if (message._tag === "Defect") finish(new Error(`${name} failed: ${JSON.stringify(message.defect).slice(0, 300)}`));
       };
     });
