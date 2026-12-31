@@ -9,7 +9,7 @@ import { type Channel, type Person, relayAuthor, type Sender, type Store, type S
 import type { GuestImage } from "../brain/guest.ts";
 import { imageLimits, type SavedImages, saveImages } from "../lib/images.ts";
 import { errorText } from "../lib/log.ts";
-import { chunkMarkdown, mentionedIds, nameThreads, type Part, redactSecrets, splitInline } from "../lib/text.ts";
+import { chunkMarkdown, forwardedBody, mentionedIds, nameThreads, type Part, redactSecrets, splitInline } from "../lib/text.ts";
 import { localDate } from "../lib/time.ts";
 import { shrinkVideo } from "../media.ts";
 import type { Chat, Outgoing, PostedNote, TrustRequest } from "./chat.ts";
@@ -54,6 +54,31 @@ export const isAside = (text: string): boolean => text.trimStart().startsWith("/
 
 export const nameMentions = (text: string, botId: string, nameOf: (userId: string) => string | null): string =>
   text.replace(/<@!?(\d+)>/g, (_match, id: string) => (id === botId ? "@you" : `@${nameOf(id) ?? "someone"} (id ${id})`));
+
+const isForward = (message: Message): boolean =>
+  message.reference?.type === MessageReferenceType.Forward || message.messageSnapshots.size > 0;
+
+const attachmentsOf = (message: Message) =>
+  [message, ...message.messageSnapshots.values()].flatMap((part) => [...part.attachments.values()]);
+
+const snapshotText = (message: Message): string => {
+  const parts: string[] = [];
+  for (const snapshot of message.messageSnapshots.values()) {
+    parts.push(snapshot.content);
+    // Gallery and embed URLs can point outside Discord. Describe them without fetching them.
+    for (const part of snapshot.components) {
+      if (part.type === ComponentType.TextDisplay) parts.push(part.content);
+      if (part.type === ComponentType.MediaGallery) parts.push(...part.items.map(({ media }) => media.url));
+    }
+    for (const embed of snapshot.embeds) {
+      parts.push(embed.title ?? "", embed.description ?? "", embed.url ?? "",
+        ...embed.fields.map(({ name, value }) => `${name}: ${value}`),
+        embed.footer?.text ?? "", embed.image?.url ?? "", embed.thumbnail?.url ?? "", embed.video?.url ?? "");
+    }
+  }
+  for (const file of attachmentsOf(message)) parts.push(`attachment: ${file.name} (${file.url})`);
+  return parts.filter(Boolean).join("\n") || "(Discord supplied no forwarded content)";
+};
 
 export class Gateway implements Chat {
   readonly client: Client;
@@ -135,17 +160,18 @@ export class Gateway implements Chat {
 
   private incoming(message: Message): Incoming {
     const known = this.deps.store.person(message.author.id);
-    const attachments = [...message.attachments.values()];
+    const attachments = attachmentsOf(message);
+    const forwarded = isForward(message);
     return {
       id: message.id,
       authorId: message.author.id,
       username: message.author.username,
       displayName: message.member?.displayName ?? (known?.username === message.author.username ? known.display_name : message.author.displayName),
       ignore: message.author.bot || message.system || isAside(message.content),
-      body: () => this.readable(message),
-      replyTo: message.reference?.messageId ?? null,
-      forwarded: message.reference?.type === MessageReferenceType.Forward,
-      attachments: attachments.map((attachment) => attachment.name),
+      body: () => forwarded ? forwardedBody(this.readable(message), snapshotText(message)) : this.readable(message),
+      replyTo: forwarded ? null : message.reference?.messageId ?? null,
+      forwarded,
+      attachments: attachments.map((attachment, index) => forwarded ? `forwarded file ${index + 1}` : attachment.name),
       createdAt: message.createdTimestamp,
       download: () => this.download(message),
       images: () => this.images(message),
@@ -176,12 +202,12 @@ export class Gateway implements Chat {
   private async onEdit(message: Message): Promise<void> {
     const channel = this.channelOf(message.channelId);
     if (!channel || message.author.bot || message.editedTimestamp === null) return;
-    if (message.content || message.attachments.size) await this.intake.edited(channel, this.incoming(message));
+    if (message.content || message.attachments.size || message.messageSnapshots.size) await this.intake.edited(channel, this.incoming(message));
   }
 
   private async images(message: Message): Promise<GuestImage[]> {
     const images: GuestImage[] = [];
-    for (const attachment of [...message.attachments.values()].slice(0, 3)) {
+    for (const attachment of attachmentsOf(message).slice(0, 3)) {
       const type = attachment.contentType?.split(";")[0] ?? "";
       if (!imageTypes.has(type) || attachment.size > maxGuestImage) continue;
       const response = await fetch(attachment.url, { signal: AbortSignal.timeout(20_000) });
@@ -191,8 +217,8 @@ export class Gateway implements Chat {
   }
 
   private keepImages(message: Message, max: number): Promise<SavedImages> {
-    const attached = [...message.attachments.values()].map(({ url, size, contentType }) => ({ url, size, type: contentType }));
-    const sources = attached.length ? attached : message.components.flatMap((part) =>
+    const attached = attachmentsOf(message).map(({ url, size, contentType }) => ({ url, size, type: contentType }));
+    const sources = attached.length || isForward(message) ? attached : message.components.flatMap((part) =>
       part.type === ComponentType.MediaGallery ? part.items.map(({ media }) => ({ url: media.url, size: 0, type: media.data.content_type ?? null })) : []);
     return saveImages(join(this.deps.config.homeDir, "inbox", localDate()), message.id, sources, max);
   }
@@ -205,6 +231,10 @@ export class Gateway implements Chat {
   }
 
   private async download(message: Message): Promise<{ files: string[]; failed: string[] }> {
+    if (isForward(message)) {
+      const { files, skipped } = await this.keepImages(message, imageLimits.perMessage);
+      return { files, failed: skipped.map((reason) => reason.match(/^attachment (\d+) /)?.[1] ?? "from forward") };
+    }
     const files: string[] = [];
     const failed: string[] = [];
     const folder = join(this.deps.config.homeDir, "inbox", localDate());
