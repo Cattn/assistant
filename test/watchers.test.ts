@@ -67,12 +67,16 @@ test("DONE ends a watcher, and state survives between runs", async () => {
 
 test("a long-running watcher reports as it goes and ends when it exits", async () => {
   const s = setup();
-  s.add("wait", `console.log("one"); setTimeout(() => console.log("two"), 400);`, { everyMs: null });
+  s.add("wait", `import { existsSync } from "node:fs"; console.log("one"); const wait = setInterval(() => { if (existsSync("go")) { clearInterval(wait); console.log("two"); } }, 20);`, { everyMs: null });
   s.watchers.tick();
-  await s.until(() => s.store.watchers().length === 0);
-  assert.equal(s.events.length, 2);
+  await s.until(() => s.events.length > 0);
   assert.match(s.events[0]!, /one/);
-  assert.match(s.events[1]!, /finished[\s\S]*two/);
+  assert.equal(s.store.watchers().length, 1);
+  writeFileSync(join(s.home, "go"), "");
+  await s.until(() => s.store.watchers().length === 0);
+  // The last line comes with the exit, or just before it when the process takes a while to end.
+  assert.match(s.events.at(-1)!, /finished/);
+  assert.equal(s.events.join("\n").match(/two/g)?.length, 1);
 });
 
 test("three failures pause it with the error", async () => {
