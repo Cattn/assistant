@@ -216,7 +216,7 @@ await registerSlash({
   threads: overview,
   machines: () => control.links(),
   activity: () => activity(reader.projects(), 3),
-  usage: usageText,
+  usage: () => control.usageLimits(),
   watchers: (stop) => {
     const names = stop === "all" ? store.watchers().map((watcher) => watcher.name) : stop ? [stop] : [];
     const stopped = names.filter((name) => watchers.remove(name));
