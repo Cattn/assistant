@@ -61,6 +61,8 @@ test("private labels, notices, empty results and HTTP quotas", () => {
   assert.match(text, /TE/);
   assert.match(text, /Budget.*Refresh failed.*Office/);
   assert.doesNotMatch(text, /@|secret detail|\*\*evil/);
+  b.displayName = "`**bold**`";
+  assert.doesNotMatch(JSON.stringify(usageMessages({ accounts: [b], notices: [] }, now)), /\*\*bold/);
   assert.match(JSON.stringify(usageMessages({ accounts: [], notices: [] })), /No limits/);
 });
 
@@ -88,6 +90,16 @@ test("more than five accounts share one heading, with the bars on more lines", (
   assert.equal(long.filter(line => line.includes("continued")).length, 2);
   assert.equal(long.filter(line => line.includes("Row-")).length, 45);
   assert.ok(long.join("\n").length <= 4096);
+});
+
+test("business accounts are bold", () => {
+  const who = (email: string, plan?: string) => ({ ...account(10, plan), email });
+  const accounts = [who("cat@gmail.com", "ChatGPT Plus Subscription"), who("cow@gmail.com", "ChatGPT Business Subscription"), who("rat@gmail.com")];
+  const rows = usageMessages({ accounts, notices: [] }, now)[0]![0]!.description!.split("\n").filter(line => line.includes("**90%**"));
+  assert.deepEqual(rows.map(line => line.slice(4).split("  **90%")[0]).sort(), ["**CG**", "CG", "RG"]);
+  const footer = (shown: LimitAccount[]) => usageMessages({ accounts: shown, notices: [] }, now).at(-1)!.at(-1)!.footer!.text;
+  assert.match(footer(accounts), /BOLD = business/);
+  assert.doesNotMatch(footer([accounts[0]!]), /BOLD/);
 });
 
 test("Cursor suppresses a redundant total and keeps the model breakdown", () => {

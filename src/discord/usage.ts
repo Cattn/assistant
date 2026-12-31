@@ -13,6 +13,14 @@ function accountName(account: LimitAccount) {
   return local && domain ? label((local[0]! + domain[0]!).toUpperCase()) : "Account";
 }
 
+// Business accounts are bold, to tell them from a personal one with the same initials.
+const isBusiness = (account: LimitAccount) => /\b(business|team)\b/i.test(account.plan ?? "");
+
+function shownName(account: LimitAccount) {
+  const name = accountName(account);
+  return isBusiness(account) ? "**" + name + "**" : name;
+}
+
 function duration(ms: number) {
   if (ms <= 0) return "resets now";
   const minutes = Math.floor(ms / 60000);
@@ -24,7 +32,8 @@ function duration(ms: number) {
 function bar(used: number, elapsed: number | null, width: number) {
   const filled = Math.round(width * (1 - used / 100));
   const cells: string[] = Array.from({ length: width }, (_, i) => i < filled ? "█" : "░");
-  if (elapsed !== null) cells.splice(Math.round(width * (1 - elapsed)), 0, "│");
+  if (elapsed === null) cells.push(filled === width ? "█" : "░");
+  else cells.splice(Math.round(width * (1 - elapsed)), 0, "│");
   return cells.join("");
 }
 
@@ -111,6 +120,7 @@ export function usageMessages(report: LimitsReport, now = Date.now(), provider?:
     if (selected && entry !== selected) continue;
     const { driver, title, accounts } = entry;
     const blocks: string[] = [];
+    const digits = String(accounts.length).length;
     for (const { window, rows, left, pace, ideal, next, numbers } of pool(driver, accounts, now)) {
       const summary = [next && "↻ +" + next.gain + "% in " + duration(next.at - now), pace && pace + " • Ideal " + ideal + "%"].filter(Boolean).join("  ·  ");
       const name = label(windowTitle(driver, window.id, window.label));
@@ -120,12 +130,12 @@ export function usageMessages(report: LimitsReport, now = Date.now(), provider?:
         const batch = rows.slice(start, start + accountsPerBlock);
         const bars: string[] = [];
         for (let i = 0; i < batch.length; i += barsPerLine) {
-          bars.push("`" + batch.slice(i, i + barsPerLine).map(r => numbers.get(r.account) + bar(r.used, r.elapsed, width)).join(" ") + "`");
+          bars.push("`" + batch.slice(i, i + barsPerLine).map(r => String(numbers.get(r.account)).padStart(digits) + bar(r.used, r.elapsed, width)).join(" ") + "`");
         }
         const lines = batch.map(({ account, used, at }) => {
           const stale = !(Date.parse(account.limits.checkedAt) >= now - 3 * 3600000);
           const clock = Number.isFinite(at) ? "  ↻ " + duration(at - now) : "";
-          return "`" + numbers.get(account) + "` " + accountName(account) + "  **" + Math.round(100 - used) + "%**" + clock + (stale ? "  ⚠ stale" : "");
+          return "`" + String(numbers.get(account)).padStart(digits) + "` " + shownName(account) + "  **" + Math.round(100 - used) + "%**" + clock + (stale ? "  ⚠ stale" : "");
         });
         blocks.push([start ? "**" + name + "  ·  continued**" : heading, ...bars, ...lines].join("\n"));
       }
@@ -134,10 +144,10 @@ export function usageMessages(report: LimitsReport, now = Date.now(), provider?:
   }
   if (!cards.length) warnings.add("No limits reported. Check usage access or add a hub in T3 Code.");
   if (warnings.size) card("⚠  Usage notices", 0xefb451, [...warnings]);
-  return paginate(cards);
+  return paginate(cards, (selected ? selected.accounts : providers.flatMap(p => p.accounts)).some(isBusiness));
 }
 
-function paginate(cards: APIEmbed[]): APIEmbed[][] {
+function paginate(cards: APIEmbed[], business = false): APIEmbed[][] {
   const messages: APIEmbed[][] = [];
   let size = 0;
   for (const embed of cards) {
@@ -149,6 +159,6 @@ function paginate(cards: APIEmbed[]): APIEmbed[][] {
     messages.at(-1)!.push(embed);
     size += length;
   }
-  for (const message of messages) message.at(-1)!.footer = { text: "T3 Code  ·  Local limits  ·  │ even pace" };
+  for (const message of messages) message.at(-1)!.footer = { text: "T3 Code  ·  Local limits  ·  │ even pace" + (business ? "  ·  BOLD = business" : "") };
   return messages;
 }
