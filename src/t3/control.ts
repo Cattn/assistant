@@ -1,3 +1,4 @@
+import type { LimitsReport } from "./limits.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -158,6 +159,12 @@ export class T3Control {
 
   refreshUsage(): Promise<void> {
     return this.request("server.refreshProviders", { limitsOnly: true }, "Refreshing usage");
+  }
+
+  async usageLimits(): Promise<LimitsReport> {
+    const refreshFailed = await this.refreshUsage().then(() => false, () => true);
+    const report = parseJson<LimitsReport>(await this.cli(["usage", "limits"]));
+    return { ...report, refreshFailed };
   }
 
   async usageHubs(): Promise<UsageHub[]> {

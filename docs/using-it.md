@@ -29,7 +29,7 @@ Only you can use these.
 |---|---|
 | `/threads` | needs you, working, inactive, recently settled, for one machine or all of them |
 | `/activity` | recent commits and PRs |
-| `/usage` | Claude and Codex usage and pace |
+| `/usage` | T3 Code limits by provider, account and reset window |
 | `/watchers` | what it's watching for, and its reminders. `stop` ends one, or `all` |
 | `/trust` | set how much someone is trusted |
 | `/people` | who it knows |
