@@ -125,3 +125,42 @@ test("a thread unwatched while the machine answers isn't reported", async () => 
   await s.watcher.checkLinked();
   assert.equal(s.sent.length, 0);
 });
+
+test("three queued messages don't hide a linked failure or repeat its wake", async () => {
+  const s = setup();
+  const runs = ["running", "queued", "queued", "queued"].map((status, ordinal) => ({
+    id: `r${ordinal + 1}`, ordinal, status, completedAt: "", queueHeld: false,
+  }));
+  s.state.answer = async () => toLinkedThread(snapshot({ runs }));
+  await s.run("watch", "t1", "--on", "studio");
+  await s.watcher.checkLinked();
+  runs[0]!.status = "failed";
+  runs[0]!.completedAt = new Date().toISOString();
+  await s.watcher.checkLinked();
+  assert.equal(s.sent.length, 0);
+  runs[0]!.completedAt = "2026-01-01T00:00:00Z";
+  await s.watcher.checkLinked();
+  for (const run of runs.slice(1)) run.queueHeld = true;
+  await s.watcher.checkLinked();
+  assert.equal(s.sent.length, 1);
+  assert.equal(s.store.watches()[0]!.last_key, "r1:failed");
+  assert.match(s.sent[0]!.body, /thread failed[\s\S]*r1[\s\S]*old/);
+  runs[1]!.status = "completed";
+  await s.watcher.checkLinked();
+  assert.equal(s.sent.length, 2);
+  assert.match(s.sent[1]!.body, /finished[\s\S]*last/);
+  runs[2]!.status = "failed";
+  runs[2]!.completedAt = new Date().toISOString();
+  await s.watcher.checkLinked();
+  assert.equal(s.sent.length, 3);
+  assert.match(s.sent[2]!.body, /thread failed[\s\S]*r3/);
+});
+
+test("a runnable queue keeps the thread working through a handover", () => {
+  const queued = { id: "q", ordinal: 2, status: "queued", queueHeld: false };
+  const state = () => toLinkedThread(snapshot({ runs: [queued, { id: "r", ordinal: 1, status: "interrupted" }] }))!.thread.state;
+  assert.equal(toLinkedThread(snapshot({ runs: [queued] }))!.thread.state, "working");
+  assert.equal(state(), "working");
+  queued.queueHeld = true;
+  assert.equal(state(), "idle");
+});
