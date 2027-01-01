@@ -19,7 +19,7 @@ You're an agent, and your user wants this Discord assistant running on their com
 | `node scripts/setup.ts set NAME VALUE` | save a setting. The first one also creates `.env` |
 | `node scripts/setup.ts secret NAME FILE` | save a secret from a file |
 
-They work the same in PowerShell and bash.
+They work the same in PowerShell and bash. There's also `move-back`, for [bringing threads back](using-it.md#bringing-a-thread-back) from a linked machine. Only the user runs that one, in their own terminal.
 
 **Picking it up again:** every step can be stopped and continued later. Find the repo folder, run `check`, and go to the first step that isn't done:
 

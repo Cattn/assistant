@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { threadRun, type ThreadInfo } from "./reader.ts";
 
 export interface LinkedEnvironment {
@@ -13,6 +14,11 @@ export interface Handoff {
   threadId?: string;
   lastError?: string;
 }
+
+export const arrivedId = (environmentId: string, threadId: string, { state, handoffId, threadId: newId }: Handoff): string | null => {
+  const expected = `thread:import:${createHash("sha256").update(`${environmentId}\n${threadId}\n${handoffId}`).digest("hex").slice(0, 32)}`;
+  return state === "departed" && newId === expected ? newId : null;
+};
 
 export interface MoveChoice {
   id: string;
@@ -41,6 +47,7 @@ export interface ThreadSnapshot {
     settledOverride?: string | null;
     settledAt?: string | null;
     snoozedUntil?: string | null;
+    handoff?: Handoff | null;
   };
   runs: { id: string; ordinal: number; status: string; completedAt?: string | null; queueHeld?: boolean }[];
   runtimeRequests: { status: string }[];
@@ -74,6 +81,7 @@ export const toLinkedThread = ({ thread, runs, runtimeRequests, messages }: Thre
       updatedAt: thread.updatedAt,
       createdAt: thread.createdAt,
       prs: (thread.pullRequests ?? []).flatMap((pr) => (pr.url ? [{ url: pr.url, state: pr.state ?? "unknown" }] : [])),
+      ...(thread.handoff ? { handoff: thread.handoff } : {}),
     },
     finalText: last?.text ?? "",
   };

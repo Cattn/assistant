@@ -60,6 +60,83 @@ export const cliPath = (t3Home: string): string => {
   return process.platform === "win32" || existsSync(own) ? own : (onPath(["t3"]) ?? own);
 };
 
+export class SignInRefused extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`T3 Code refused a connection ticket (${status}).`);
+    this.status = status;
+  }
+}
+
+type Ask = (tag: string, payload: unknown, name: string, until?: (value: unknown) => boolean, timeoutMs?: number) => Promise<void>;
+
+export const askT3 = ({ origin, token }: { origin: string; token: string }): Ask => async (tag, payload, name, until, timeoutMs = 15_000) => {
+  const response = await fetch(new URL("/api/auth/websocket-ticket/rpc", origin), {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new SignInRefused(response.status);
+  const { ticket } = (await response.json()) as { ticket: string };
+  const url = new URL("/ws", origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("orchestrationProtocol", "2");
+  url.searchParams.set("wsTicket", ticket);
+  await new Promise<void>((resolve, reject) => {
+    const socket = new WebSocket(url);
+    const finish = (error?: Error): void => {
+      clearTimeout(timer);
+      socket.onclose = null;
+      socket.close();
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => finish(new Error(`${name} timed out.`)), timeoutMs);
+    socket.onopen = () => socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }));
+    socket.onerror = () => finish(new Error("Lost the connection to T3 Code."));
+    socket.onclose = () => finish(new Error("T3 Code closed the connection."));
+    const receive = (data: unknown): void => {
+      const message = JSON.parse(String(data)) as { _tag: string; requestId?: string; values?: unknown[]; exit?: { _tag: string; cause?: unknown; value?: unknown }; defect?: unknown };
+      if (message._tag === "Ping") socket.send(JSON.stringify({ _tag: "Pong" }));
+      else if (message._tag === "Chunk") {
+        socket.send(JSON.stringify({ _tag: "Ack", requestId: message.requestId }));
+        if (message.values?.some((value) => until?.(value))) finish();
+      } else if (message._tag === "Exit") {
+        const done = message.exit?._tag === "Success";
+        if (done && message.exit?.value != null) until?.(message.exit.value);
+        finish(done ? undefined : refusal(name, message.exit?.cause));
+      }
+      else if (message._tag === "Defect") finish(new Error(`${name} failed: ${JSON.stringify(message.defect).slice(0, 300)}`));
+    };
+    socket.onmessage = (event) => {
+      try {
+        receive(event.data);
+      } catch {
+        finish(new Error(`${name} got an answer that can't be read.`));
+      }
+    };
+  });
+};
+
+export const startMove = async (ask: Ask, threadId: string, environmentId: string, projectId?: string): Promise<Handoff> => {
+  let handoff: Handoff | undefined;
+  await ask("threadHandoff.start", { threadId, environmentId, ...(projectId ? { projectId } : {}) }, "Moving the thread", (value) => {
+    handoff = value as Handoff;
+    return true;
+  }, 90_000);
+  if (!handoff) throw new Error("T3 Code sent no answer about the move.");
+  return handoff;
+};
+
+export const readEnvironment = async (origin: string): Promise<LinkedEnvironment> => {
+  const response = await fetch(new URL("/.well-known/t3/environment", origin), { redirect: "error", signal: AbortSignal.timeout(10_000) });
+  const { environmentId, label } = (await response.json()) as Partial<LinkedEnvironment>;
+  if (!environmentId || !label) throw new Error("That isn't T3 Code.");
+  return { environmentId, label };
+};
+
 export class T3Control {
   private readonly t3Home: string;
   private token: { value: string; expiresAt: number } | null = null;
@@ -202,14 +279,16 @@ export class T3Control {
     return toLinkedThread(projection);
   }
 
-  async move(threadId: string, environmentId: string, projectId?: string): Promise<Handoff> {
-    let handoff: Handoff | undefined;
-    await this.request("threadHandoff.start", { threadId, environmentId, ...(projectId ? { projectId } : {}) }, "Moving the thread", (value) => {
-      handoff = value as Handoff;
-      return true;
-    }, 90_000);
-    if (!handoff) throw new Error("T3 Code sent no answer about the move.");
-    return handoff;
+  move(threadId: string, environmentId: string, projectId?: string): Promise<Handoff> {
+    return startMove((...args) => this.request(...args), threadId, environmentId, projectId);
+  }
+
+  adopt(threadId: string): Promise<void> {
+    return this.request("threadHandoff.adopt", { threadId }, "Making it a normal thread here");
+  }
+
+  async environmentId(): Promise<string> {
+    return (await readEnvironment(this.origin())).environmentId;
   }
 
   async moveChoices(threadId: string, environmentId: string): Promise<MoveChoice[]> {
@@ -222,47 +301,12 @@ export class T3Control {
     return choices;
   }
 
-  private async request(tag: string, payload: unknown, name: string, until?: (value: unknown) => boolean, timeoutMs = 15_000): Promise<void> {
-    const response = await fetch(new URL("/api/auth/websocket-ticket/rpc", this.origin()), {
-      method: "POST",
-      headers: { authorization: `Bearer ${await this.bearer()}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) {
-      this.token = null;
-      throw new Error(`T3 Code refused a connection ticket (${response.status}).`);
+  private async request(...args: Parameters<Ask>): Promise<void> {
+    try {
+      await askT3({ origin: this.origin(), token: await this.bearer() })(...args);
+    } catch (error) {
+      if (error instanceof SignInRefused) this.token = null;
+      throw error;
     }
-    const { ticket } = (await response.json()) as { ticket: string };
-    const url = new URL("/ws", this.origin());
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    url.searchParams.set("orchestrationProtocol", "2");
-    url.searchParams.set("wsTicket", ticket);
-    await new Promise<void>((resolve, reject) => {
-      const socket = new WebSocket(url);
-      const finish = (error?: Error): void => {
-        clearTimeout(timer);
-        socket.onclose = null;
-        socket.close();
-        if (error) reject(error);
-        else resolve();
-      };
-      const timer = setTimeout(() => finish(new Error(`${name} timed out.`)), timeoutMs);
-      socket.onopen = () => socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }));
-      socket.onerror = () => finish(new Error("Lost the connection to T3 Code."));
-      socket.onclose = () => finish(new Error("T3 Code closed the connection."));
-      socket.onmessage = (event) => {
-        const message = JSON.parse(String(event.data)) as { _tag: string; requestId?: string; values?: unknown[]; exit?: { _tag: string; cause?: unknown; value?: unknown }; defect?: unknown };
-        if (message._tag === "Ping") socket.send(JSON.stringify({ _tag: "Pong" }));
-        else if (message._tag === "Chunk") {
-          socket.send(JSON.stringify({ _tag: "Ack", requestId: message.requestId }));
-          if (message.values?.some((value) => until?.(value))) finish();
-        } else if (message._tag === "Exit") {
-          const done = message.exit?._tag === "Success";
-          if (done && message.exit?.value != null) until?.(message.exit.value);
-          finish(done ? undefined : refusal(name, message.exit?.cause));
-        }
-        else if (message._tag === "Defect") finish(new Error(`${name} failed: ${JSON.stringify(message.defect).slice(0, 300)}`));
-      };
-    });
   }
 }

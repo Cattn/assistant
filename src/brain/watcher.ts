@@ -1,6 +1,7 @@
 import type { Channel, Store, Watch } from "../db.ts";
 import { oneLine, truncate, untrusted } from "../lib/text.ts";
 import { type T3Control, T3Refusal } from "../t3/control.ts";
+import { arrivedId } from "../t3/linked.ts";
 import type { T3Reader, ThreadInfo } from "../t3/reader.ts";
 
 const day = 86_400_000;
@@ -68,6 +69,10 @@ export class ThreadWatcher {
     if (!watch) return;
     if (result instanceof Error) return this.couldntRead(watch, result, now);
     this.unread.delete(watch.thread_id);
+    const handoff = result?.thread.handoff;
+    const back = handoff && arrivedId(watch.environment, watch.thread_id, handoff);
+    if (back && this.deps.reader.thread(back)) return this.deps.store.moveWatch(watch.thread_id, back, null);
+    if (handoff?.state === "pending" || handoff?.state === "departing") return;
     if (result) this.changed(watch, result.thread, () => result.finalText);
     else this.deps.store.unwatch(watch.thread_id);
   }

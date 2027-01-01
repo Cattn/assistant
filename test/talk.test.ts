@@ -70,7 +70,7 @@ const setup = (file = ":memory:") => {
   const deps: CommandDeps = {
     config: { homeDir: ".", t3Home: ".", ownerId, upload: null }, store, chat, memory: new Memory("."), brainThread: () => null, report: () => undefined, usage: async () => "",
     watchers: { add: () => undefined, remove: () => true, resume: () => true, describe: () => "" }, takeOver: (id) => desk.takeOver(id),
-    linked: { links: async () => [], linkedThread: async () => null, move: unused, moveChoices: unused }, machines: { read: async () => ({ threads: [], projects: [], problems: [] }), providers: unused },
+    linked: { links: async () => [], linkedThread: async () => null, move: unused, moveChoices: unused, adopt: unused, environmentId: unused }, moveBack: { move: unused }, machines: { read: async () => ({ threads: [], projects: [], problems: [] }), providers: unused },
     reader: { threads: () => [], projects: () => [], thread: () => null, searchUserMessages: () => [] },
   };
   const run = (...argv: string[]) => runCommand(deps, { argv, stdin: "", cwd: "." });

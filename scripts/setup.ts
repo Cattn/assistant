@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
 import { parseEnv } from "node:util";
 import { looksLikeToken, looksLikeUserId, saveSecret, saveSetting, secretNames } from "../src/env-file.ts";
 
@@ -9,7 +11,8 @@ const [action, name = "", value = ""] = process.argv.slice(2);
 const usage = `node scripts/setup.ts check                 what's ready and what's missing
 node scripts/setup.ts suggest               settings that fit how you use T3 Code
 node scripts/setup.ts set NAME VALUE        save a setting in .env
-node scripts/setup.ts secret NAME FILE      save a secret from a file in .env, without showing it`;
+node scripts/setup.ts secret NAME FILE      save a secret from a file in .env, without showing it
+node scripts/setup.ts move-back [ADDRESS]  let the assistant bring threads back from a linked machine. Only you, in a terminal`;
 
 const botState = async (dataDir: string, port: number): Promise<string> => {
   const file = join(dataDir, "api-token");
@@ -81,9 +84,40 @@ const runSuggest = async (): Promise<void> => {
   console.log(suggestionText({ month, week, settings: readT3Settings(config.t3Home), defaults }));
 };
 
+const askHidden = async (question: string): Promise<string> => {
+  process.stdout.write(question);
+  const input = createInterface({ input: process.stdin, output: new Writable({ write: (_chunk, _encoding, done) => done() }), terminal: true });
+  try {
+    return (await input.question("")).trim();
+  } finally {
+    input.close();
+    process.stdout.write("\n");
+  }
+};
+
+const runMoveBack = async (address: string): Promise<void> => {
+  const { config } = await import("../src/config.ts");
+  const { T3Control } = await import("../src/t3/control.ts");
+  const { MoveBack, pairingCommand } = await import("../src/t3/move-back.ts");
+  if (!address) {
+    console.log(`This lets the assistant bring threads back from a linked machine when you ask for it. Do it once per machine:
+1. That machine needs its own link to this one. Any access but read-only works.
+2. On that machine, run this. It prints a code that works once, for 5 minutes:
+   ${pairingCommand}
+3. Here, run this with that machine's address, and paste the code when it asks:
+   node scripts/setup.ts move-back ADDRESS
+More in docs/using-it.md, under "Bringing a thread back".`);
+    return;
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("The owner runs this in their own terminal. The pairing code never goes through a chat or an agent.");
+  const machine = await new MoveBack(new T3Control(config.t3Home), config.dataDir).signIn(address, (label) => askHidden(`Pairing code from ${label} (stays hidden): `));
+  console.log(`The assistant can bring threads back from ${machine.label} now. This lasts 30 days.`);
+};
+
 try {
   if (action === "check") process.exitCode = (await runCheck()) ? 0 : 1;
   else if (action === "suggest") await runSuggest();
+  else if (action === "move-back") await runMoveBack(name);
   else if (action === "set" && name) {
     if (secretNames.has(name)) throw new Error(`${name} is a secret. Use secret with a file, or put it in .env by hand.`);
     saveSetting(repo, name, value);

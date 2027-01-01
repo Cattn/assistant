@@ -15,7 +15,8 @@ import type { Memory } from "./memory.ts";
 import type { T3Control } from "./t3/control.ts";
 import { findEnvironment } from "./t3/linked.ts";
 import type { Machines } from "./t3/machines.ts";
-import { moveThread } from "./t3/move.ts";
+import type { MoveBack } from "./t3/move-back.ts";
+import { bringThread, moveThread } from "./t3/move.ts";
 import type { T3Reader } from "./t3/reader.ts";
 import { everywhere, threadOverview } from "./threads.ts";
 import { readTwitter } from "./twitter.ts";
@@ -31,7 +32,8 @@ export interface CommandDeps {
   store: Store;
   chat: Chat;
   reader: Pick<T3Reader, "threads" | "projects" | "thread" | "searchUserMessages">;
-  linked: Pick<T3Control, "links" | "linkedThread" | "move" | "moveChoices">;
+  linked: Pick<T3Control, "links" | "linkedThread" | "move" | "moveChoices" | "adopt" | "environmentId">;
+  moveBack: Pick<MoveBack, "move">;
   machines: Pick<Machines, "read" | "providers">;
   memory: Memory;
   brainThread: () => string | null;
@@ -72,6 +74,8 @@ work
   move THREAD_ID --to MACHINE [--project PROJECT_ID]
                                     move a thread from this machine to a linked one, with its conversation and files. a watch on it goes along.
                                     run it again to see how a slow move is going
+  move THREAD_ID --from MACHINE [--project PROJECT_ID]
+                                    bring one here from a linked machine, if the owner set that up
   activity [--days 3]               commits (pushed and not) and prs
   usage                             claude and codex usage and pace, from the hub
   tell [--channel private|secret] TEXT|-
@@ -118,6 +122,7 @@ const options = {
   reply: { type: "string" },
   on: { type: "string" },
   to: { type: "string" },
+  from: { type: "string" },
   project: { type: "string" },
   file: { type: "string", multiple: true },
   limit: { type: "string" },
@@ -273,7 +278,9 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
     case "move": {
       const id = need(positionals[0], "thread id");
       if (id === deps.brainThread()) throw new Error("That's your own thread, it stays here.");
-      return moveThread(deps, id, findEnvironment(await deps.linked.links(), need(values.to, "--to")), values.project?.trim());
+      if ((values.to === undefined) === (values.from === undefined)) throw new Error("Give --to MACHINE or --from MACHINE.");
+      const machine = findEnvironment(await deps.linked.links(), need(values.to ?? values.from, "machine"));
+      return (values.to === undefined ? bringThread : moveThread)(deps, id, machine, values.project?.trim());
     }
     case "activity":
       return activity(reader.projects(), count(values.days, 3, 30));

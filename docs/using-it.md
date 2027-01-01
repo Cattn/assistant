@@ -109,11 +109,42 @@ If you linked other machines to this one in T3 Code (`t3 environment list` shows
 
 - It works through T3 Code's links, with the access you gave each one. A read-only link can only be looked at.
 - It only starts, messages or stops things there when you ask. Nobody else can ask for that, trusted or not.
-- It can move a thread from this machine to a linked one with `move`, when you ask for that thread or that kind of move: "move the homepage thread to studio". The thread can't be running, and it continues there with the next message. It never moves its own thread, and it can't move one back from there.
+- It can move a thread from this machine to a linked one with `move`, when you ask for that thread or that kind of move: "move the homepage thread to studio". The thread can't be running. T3 Code tells it to continue once it's there, if its provider exists there. It never moves its own thread. Moving one back is [optional](#bringing-a-thread-back).
 - It hears within about 30 seconds when a thread it watches there finishes, fails or needs input. If a machine doesn't answer for 30 minutes, it hears that once, and the watch goes on when the machine is back.
 - `/threads` asks which machine you want, or all of them, and you can switch under the list. It says which machines didn't answer. For that, the bot signs in to T3 Code on this machine as `Discord assistant (read only)`. You can revoke it under **Settings → Sharing & access**, and the bot signs in again when it needs to.
 - The summary of threads you start yourself only covers this machine.
 - Links expire. An expired one can be missing from `/threads` without a note. Renew it in T3 Code.
+
+### Bringing a thread back
+
+Off until you set it up, once for each machine you want to move threads back from. Then "bring the homepage thread back from studio" works. It's only for you, like moving one there.
+
+1. That machine needs its own link to this one. In a terminal there, with a code from `t3 pair` on this machine:
+
+   ```
+   t3 environment link ADDRESS_OF_THIS_MACHINE --pairing-code CODE --access approval-required
+   ```
+
+   `approval-required` is the lowest access that works, `read-only` doesn't.
+2. Still there, make a code for the bot. It works once, for 5 minutes:
+
+   ```
+   t3 auth pairing create --scope orchestration:operate --ttl 5m --label "Discord assistant (move back)"
+   ```
+
+3. On this machine, in the bot's folder. It asks for the code and doesn't show it:
+
+   ```
+   node scripts/setup.ts move-back ADDRESS_OF_THAT_MACHINE
+   ```
+
+The address is https, a `.ts.net` name or a LAN address. Do this yourself in a terminal, never in a chat.
+
+- **What the bot gets there:** `orchestration:operate`, the smallest access that can move a thread. T3 Code has no smaller one, and it could also start and stop agents there. The bot only uses it to start the move you asked for. It's saved in `data/t3-move-back.json`, so whoever can read your files can use it.
+- **Turning it off:** revoke `Discord assistant (move back)` on that machine under **Settings → Sharing & access**.
+- **It lasts 30 days.** After that, do steps 2 and 3 again. The bot tells you when it's needed.
+- **Permissions:** the thread comes back in at most the mode the link from there allows, like `approval-required`. Raise it in T3 Code if you want to. Agents on that machine can still message it within the link's access.
+- **There and back:** if this machine's link to the other one is below full access, a thread you moved there is limited there. T3 Code only lets it move on after you make it a normal thread in T3 Code on that machine.
 
 ## Watchers and reminders
 

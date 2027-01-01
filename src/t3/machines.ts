@@ -129,8 +129,8 @@ export class Machines {
     }
   }
 
-  async providers(environmentId: string): Promise<MachineProvider[]> {
-    return (await this.signedIn((call) => call<{ providers: MachineProvider[] }>("orchestrator_capabilities", { environmentId }))).providers;
+  async providers(environmentId: string | null): Promise<MachineProvider[]> {
+    return (await this.signedIn((call) => call<{ providers: MachineProvider[] }>("orchestrator_capabilities", environmentId ? { environmentId } : {}))).providers;
   }
 
   private async signedIn<T>(work: (call: CallTool) => Promise<T>): Promise<T> {

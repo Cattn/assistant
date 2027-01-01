@@ -27,6 +27,7 @@ import { T3Reader } from "./t3/reader.ts";
 import { checkSetup } from "./setup.ts";
 import { t3Warnings } from "./t3/compat.ts";
 import { Machines } from "./t3/machines.ts";
+import { MoveBack } from "./t3/move-back.ts";
 import { everywhere, threadOverview } from "./threads.ts";
 
 const fail = (message: string, retry = false): never => {
@@ -189,7 +190,7 @@ const watcher = new ThreadWatcher({
 const watchers = new CustomWatchers({ store, home: config.homeDir, log, emit: (target, body) => brain.enqueue("event", target, body) });
 
 const api = await startApi(config.dataDir, config.apiPort, (input) => runCommand({
-  config, store, chat: gateway, reader, linked: control, machines, memory,
+  config, store, chat: gateway, reader, linked: control, machines, moveBack: new MoveBack(control, config.dataDir), memory,
   brainThread: () => brain.threadId,
   report: (target, body) => brain.enqueue("event", target, body),
   usage: usageText,

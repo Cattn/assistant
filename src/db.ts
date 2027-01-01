@@ -478,8 +478,8 @@ export class Store {
     return this.db.prepare("DELETE FROM watches WHERE thread_id = ?").run(threadId).changes > 0;
   }
 
-  moveWatch(threadId: string, newId: string, on: { environmentId: string; label: string }): void {
-    this.run("UPDATE OR REPLACE watches SET thread_id = ?, last_key = '', environment = ?, environment_label = ? WHERE thread_id = ?", newId, on.environmentId, on.label, threadId);
+  moveWatch(threadId: string, newId: string, on: { environmentId: string; label: string } | null): void {
+    this.run("UPDATE OR REPLACE watches SET thread_id = ?, last_key = '', environment = ?, environment_label = ? WHERE thread_id = ?", newId, on?.environmentId ?? "", on?.label ?? "", threadId);
   }
 
   watches(): Watch[] {
