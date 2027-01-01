@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ModelChoice, UsageHub } from "../brain/model.ts";
 import { exec, onPath } from "../lib/exec.ts";
-import { type LinkedEnvironment, type LinkedThread, type ThreadSnapshot, toLinkedThread } from "./linked.ts";
+import { type Handoff, type LinkedEnvironment, type LinkedThread, type MoveChoice, type ThreadSnapshot, toLinkedThread } from "./linked.ts";
 import type { ThreadGroup } from "./reader.ts";
 
 export interface SendReceipt {
@@ -202,7 +202,27 @@ export class T3Control {
     return toLinkedThread(projection);
   }
 
-  private async request(tag: string, payload: unknown, name: string, until?: (value: unknown) => boolean): Promise<void> {
+  async move(threadId: string, environmentId: string, projectId?: string): Promise<Handoff> {
+    let handoff: Handoff | undefined;
+    await this.request("threadHandoff.start", { threadId, environmentId, ...(projectId ? { projectId } : {}) }, "Moving the thread", (value) => {
+      handoff = value as Handoff;
+      return true;
+    }, 90_000);
+    if (!handoff) throw new Error("T3 Code sent no answer about the move.");
+    return handoff;
+  }
+
+  async moveChoices(threadId: string, environmentId: string): Promise<MoveChoice[]> {
+    let choices: MoveChoice[] = [];
+    await this.request("threadHandoff.options", { threadId }, "Listing projects for the move", (value) => {
+      const { options } = value as { options: { environmentId: string; projectChoices?: MoveChoice[] }[] };
+      choices = options.find((option) => option.environmentId === environmentId)?.projectChoices ?? [];
+      return true;
+    }, 30_000);
+    return choices;
+  }
+
+  private async request(tag: string, payload: unknown, name: string, until?: (value: unknown) => boolean, timeoutMs = 15_000): Promise<void> {
     const response = await fetch(new URL("/api/auth/websocket-ticket/rpc", this.origin()), {
       method: "POST",
       headers: { authorization: `Bearer ${await this.bearer()}` },
@@ -226,7 +246,7 @@ export class T3Control {
         if (error) reject(error);
         else resolve();
       };
-      const timer = setTimeout(() => finish(new Error(`${name} timed out.`)), 15_000);
+      const timer = setTimeout(() => finish(new Error(`${name} timed out.`)), timeoutMs);
       socket.onopen = () => socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }));
       socket.onerror = () => finish(new Error("Lost the connection to T3 Code."));
       socket.onclose = () => finish(new Error("T3 Code closed the connection."));

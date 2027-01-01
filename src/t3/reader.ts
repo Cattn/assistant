@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Handoff } from "./linked.ts";
 
 export type ThreadState = "working" | "needs-you" | "done" | "failed" | "idle";
 
@@ -22,6 +23,7 @@ export interface ThreadInfo {
   updatedAt: string;
   createdAt: string;
   prs: { url: string; state: string }[];
+  handoff?: Handoff;
 }
 
 export interface Answer {
@@ -111,6 +113,7 @@ interface ThreadRow {
   provider: string | null;
   model: string | null;
   prs: string | null;
+  handoff: string | null;
   run_id: string | null;
   run_status: string | null;
   completed_at: string | null;
@@ -127,6 +130,7 @@ const threadSelect = `
     json_extract(t.payload_json, '$.modelSelection.instanceId') AS provider,
     json_extract(t.payload_json, '$.modelSelection.model') AS model,
     json_extract(t.payload_json, '$.pullRequests') AS prs,
+    json_extract(t.payload_json, '$.handoff') AS handoff,
     r.run_id, r.status AS run_status, json_extract(r.payload_json, '$.completedAt') AS completed_at,
     (SELECT run_id FROM orchestration_v2_projection_runs
       WHERE thread_id = t.thread_id AND status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS NOT 1
@@ -169,6 +173,7 @@ const toThread = (row: ThreadRow): ThreadInfo => ({
   updatedAt: row.updated_at,
   createdAt: row.created_at,
   prs: (JSON.parse(row.prs ?? "[]") as { url?: string; state?: string }[]).flatMap((pr) => (pr.url ? [{ url: pr.url, state: pr.state ?? "unknown" }] : [])),
+  ...(row.handoff ? { handoff: JSON.parse(row.handoff) as Handoff } : {}),
 });
 
 interface ItemPayload {
@@ -274,6 +279,7 @@ export class T3Reader {
       (db.prepare(`${threadSelect}
         WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.updated_at >= ?
           AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+          AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
         ORDER BY t.updated_at DESC`).all(new Date(since).toISOString()) as unknown as ThreadRow[]).map(toThread));
   }
 

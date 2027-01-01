@@ -109,6 +109,7 @@ If you linked other machines to this one in T3 Code (`t3 environment list` shows
 
 - It works through T3 Code's links, with the access you gave each one. A read-only link can only be looked at.
 - It only starts, messages or stops things there when you ask. Nobody else can ask for that, trusted or not.
+- It can move a thread from this machine to a linked one with `move`, when you ask for that thread or that kind of move: "move the homepage thread to studio". The thread can't be running, and it continues there with the next message. It never moves its own thread, and it can't move one back from there.
 - It hears within about 30 seconds when a thread it watches there finishes, fails or needs input. If a machine doesn't answer for 30 minutes, it hears that once, and the watch goes on when the machine is back.
 - `/threads` asks which machine you want, or all of them, and you can switch under the list. It says which machines didn't answer. For that, the bot signs in to T3 Code on this machine as `Discord assistant (read only)`. You can revoke it under **Settings → Sharing & access**, and the bot signs in again when it needs to.
 - The summary of threads you start yourself only covers this machine.

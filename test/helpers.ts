@@ -110,3 +110,7 @@ export const fakeDiscord = () => {
   const run = (...argv: string[]): Promise<string> => runCommand(deps, { argv, stdin: "from stdin", cwd: "." });
   return { connects, store, posts, raw, typing, state, gateway, run };
 };
+
+export const unused = async (): Promise<never> => {
+  throw new Error("This test shouldn't get here.");
+};

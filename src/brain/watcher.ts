@@ -94,6 +94,9 @@ export class ThreadWatcher {
         this.deps.store.unwatch(watch.thread_id);
         continue;
       }
+      const { handoff } = thread;
+      if (handoff?.state === "departed" && handoff.threadId) this.deps.store.moveWatch(watch.thread_id, handoff.threadId, handoff);
+      if (handoff && handoff.state !== "failed") continue;
       this.changed(watch, thread, () => (thread.runId ? this.deps.reader.finalText(thread.runId) : ""));
     }
   }

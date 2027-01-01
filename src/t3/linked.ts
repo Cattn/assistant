@@ -5,6 +5,21 @@ export interface LinkedEnvironment {
   label: string;
 }
 
+export interface Handoff {
+  state: "pending" | "departing" | "departed" | "failed";
+  handoffId: string;
+  environmentId: string;
+  label: string;
+  threadId?: string;
+  lastError?: string;
+}
+
+export interface MoveChoice {
+  id: string;
+  title: string;
+  workspaceRoot: string;
+}
+
 export interface LinkedThread {
   thread: ThreadInfo;
   finalText: string;

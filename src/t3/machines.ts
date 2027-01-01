@@ -13,6 +13,12 @@ export interface MachineThreads {
 
 export type CallTool = <T>(tool: string, args: Record<string, unknown>) => Promise<T>;
 
+export interface MachineProvider {
+  providerInstanceId: string;
+  models: { id: string }[];
+  canRunChildTask: boolean;
+}
+
 export interface ListedThread {
   threadId: string;
   projectId?: string;
@@ -117,15 +123,23 @@ export class Machines {
   async read(since: number, only: string | null = null): Promise<MachineThreads> {
     try {
       if (!(await this.control.links()).length) return { threads: [], projects: [], problems: [] };
-      try {
-        return await this.session((call) => readMachines(call, since, only));
-      } catch (error) {
-        if (!(error instanceof SignInRefused)) throw error;
-        rmSync(this.file, { force: true });
-        return await this.session((call) => readMachines(call, since, only));
-      }
+      return await this.signedIn((call) => readMachines(call, since, only));
     } catch (error) {
       return { threads: [], projects: [], problems: [`linked machines: ${errorText(error).slice(0, 200)}`] };
+    }
+  }
+
+  async providers(environmentId: string): Promise<MachineProvider[]> {
+    return (await this.signedIn((call) => call<{ providers: MachineProvider[] }>("orchestrator_capabilities", { environmentId }))).providers;
+  }
+
+  private async signedIn<T>(work: (call: CallTool) => Promise<T>): Promise<T> {
+    try {
+      return await this.session(work);
+    } catch (error) {
+      if (!(error instanceof SignInRefused)) throw error;
+      rmSync(this.file, { force: true });
+      return this.session(work);
     }
   }
 

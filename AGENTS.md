@@ -11,7 +11,7 @@ This is the code for a Discord assistant. If you were started here to work on th
 | `src/db.ts` | the only file with SQL for our own database |
 | `src/brain/` | main brain delivery, model choice, guest agent and its queue, thread watcher, custom watchers, message formatting, `owner-messages.ts` for the owner's messages and edits in the inbox, `watchdog.ts` for stuck turns, `answers.ts` for which answers of a turn still have to be posted and what they reply to, `titles.ts` for the date in the thread's and group's name |
 | `src/watch-host.ts` | wraps each custom watcher so it dies with the daemon. It has to stay detached, or Windows kills it before it can clean up |
-| `src/t3/` | the only files that touch T3 Code: `reader.ts` reads its database, `control.ts` writes through its CLI and socket, `compat.ts` has the tested version and warns when T3 changed, `settings.ts` reads a few named settings, `linked.ts` turns a thread from a linked machine into our own shape, `machines.ts` lists the threads on all of them |
+| `src/t3/` | the only files that touch T3 Code: `reader.ts` reads its database, `control.ts` writes through its CLI and socket, `compat.ts` has the tested version and warns when T3 changed, `settings.ts` reads a few named settings, `linked.ts` turns a thread from a linked machine into our own shape, `machines.ts` lists the threads on all of them and the providers there, `move.ts` moves a thread to one |
 | `src/discord/` | the only files that import discord.js. `intake.ts` handles live and missed messages, `layout.ts` puts files between text |
 | `src/commands.ts` | everything the brain can run through `asst.mjs` |
 | `src/setup.ts` | checks at startup for what has to be installed |

@@ -15,6 +15,7 @@ import type { Memory } from "./memory.ts";
 import type { T3Control } from "./t3/control.ts";
 import { findEnvironment } from "./t3/linked.ts";
 import type { Machines } from "./t3/machines.ts";
+import { moveThread } from "./t3/move.ts";
 import type { T3Reader } from "./t3/reader.ts";
 import { everywhere, threadOverview } from "./threads.ts";
 import { readTwitter } from "./twitter.ts";
@@ -30,8 +31,8 @@ export interface CommandDeps {
   store: Store;
   chat: Chat;
   reader: Pick<T3Reader, "threads" | "projects" | "thread" | "searchUserMessages">;
-  linked: Pick<T3Control, "links" | "linkedThread">;
-  machines: Pick<Machines, "read">;
+  linked: Pick<T3Control, "links" | "linkedThread" | "move" | "moveChoices">;
+  machines: Pick<Machines, "read" | "providers">;
   memory: Memory;
   brainThread: () => string | null;
   report: (target: Channel, body: string) => void;
@@ -68,6 +69,9 @@ work
                                     wake you when it finishes, fails or needs input. that turn posts to the channel, and watching it again keeps it.
                                     --on is for a thread on a linked machine, by the machine's name or environment id
   unwatch THREAD_ID
+  move THREAD_ID --to MACHINE [--project PROJECT_ID]
+                                    move a thread from this machine to a linked one, with its conversation and files. a watch on it goes along.
+                                    run it again to see how a slow move is going
   activity [--days 3]               commits (pushed and not) and prs
   usage                             claude and codex usage and pace, from the hub
   tell [--channel private|secret] TEXT|-
@@ -113,6 +117,8 @@ const options = {
   channel: { type: "string" },
   reply: { type: "string" },
   on: { type: "string" },
+  to: { type: "string" },
+  project: { type: "string" },
   file: { type: "string", multiple: true },
   limit: { type: "string" },
   all: { type: "boolean" },
@@ -264,6 +270,11 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
     }
     case "unwatch":
       return store.unwatch(need(positionals[0], "thread id")) ? "stopped watching" : "wasn't watching that";
+    case "move": {
+      const id = need(positionals[0], "thread id");
+      if (id === deps.brainThread()) throw new Error("That's your own thread, it stays here.");
+      return moveThread(deps, id, findEnvironment(await deps.linked.links(), need(values.to, "--to")), values.project?.trim());
+    }
     case "activity":
       return activity(reader.projects(), count(values.days, 3, 30));
     case "usage":

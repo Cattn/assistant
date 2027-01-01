@@ -14,7 +14,7 @@ import { chunkMarkdown, extractMedia, isSilent, nameThreads, redactSecrets } fro
 import { parseDuration } from "../src/lib/time.ts";
 import { Memory } from "../src/memory.ts";
 import type { ThreadInfo } from "../src/t3/reader.ts";
-import { FakeChat, message, ownerId, strangerId, tempDir, thread } from "./helpers.ts";
+import { FakeChat, message, ownerId, strangerId, tempDir, thread, unused } from "./helpers.ts";
 
 test("long replies split under the limit with code fences kept intact", () => {
   const chunks = chunkMarkdown(`intro\n\`\`\`ts\n${"const a = 1;\n".repeat(400)}\`\`\`\nend`);
@@ -133,7 +133,7 @@ test("commands: search is theirs by default, others' text comes back marked", as
   const reports: string[] = [];
   const deps: CommandDeps = {
     config: { homeDir: tempDir(), t3Home: ".", ownerId, upload: null }, store, chat, memory: new Memory("."), brainThread: () => "brain", report: (_target, body) => reports.push(body), usage: async () => "", watchers: { add: () => undefined, remove: () => true, resume: () => true, describe: () => "" }, takeOver: async () => 0,
-    linked: { links: async () => [], linkedThread: async () => null }, machines: { read: async () => ({ threads: [], projects: [], problems: [] }) },
+    linked: { links: async () => [], linkedThread: async () => null, move: unused, moveChoices: unused }, machines: { read: async () => ({ threads: [], projects: [], problems: [] }), providers: unused },
     reader: { threads: () => [], projects: () => [], thread: (id) => (id === "t9" ? thread({ threadId: "t9", runtimeMode: "auto" }) : null), searchUserMessages: () => [] },
   };
   const run = (...argv: string[]) => runCommand(deps, { argv, stdin: "from stdin", cwd: "." });
