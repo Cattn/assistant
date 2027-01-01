@@ -34,6 +34,14 @@ You can edit the file, or run `node scripts/setup.ts set NAME VALUE`. `npm run s
 | `GUEST_PER_PERSON_PER_10_MIN` | 15 | answers per person in 10 minutes |
 | `GUEST_PER_HOUR` | 80 | answers per hour for everyone together |
 
+## Assistants in the forum
+
+| Setting | Default | |
+|---|---|---|
+| `LEAD_MODELS` | the models in `BRAIN_DEFAULT` and `BRAIN_SPARE` | tags for picking a model, like `opus=claudeAgent:claude-opus-5-6:effort=high,astra=codex:MODEL`. Names up to 20 characters. Run `/setup make_assistants:True` or pick the forum again in `/setup` after a change, so it gets the new tags |
+
+A post without such a tag uses `BRAIN_DEFAULT`.
+
 ## Charts
 
 | Setting | Default | |
@@ -45,6 +53,7 @@ You can edit the file, or run `node scripts/setup.ts set NAME VALUE`. `npm run s
 | Setting | Default | |
 |---|---|---|
 | `HOME_DIR` | `~/assistant-home` | the brain's folder, with its memory and your `OWNER.md` |
+| `LEADS_DIR` | `~/assistant-leads` | the folder for [assistants in the forum](using-it.md#assistants-for-one-job), with their rules and notes. Not inside `HOME_DIR` |
 | `DATA_DIR` | `data` in this folder | the bot's database, log and local API token |
 | `T3CODE_HOME` | `~/.t3` | T3 Code's data folder |
 | `API_PORT` | 47830 | port for the brain's commands, only reachable from this computer |

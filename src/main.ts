@@ -5,15 +5,16 @@ import { startApi } from "./api.ts";
 import { askGuest, type GuestDeps } from "./brain/guest.ts";
 import { GuestDesk } from "./brain/guest-desk.ts";
 import { ownerReaction, personMessages, speaker, transcript } from "./brain/envelope.ts";
+import { Leads } from "./brain/leads.ts";
 import { describeUsage, pickModel, type UsageHub } from "./brain/model.ts";
 import { OwnerBrain } from "./brain/owner.ts";
 import { OwnerMessages } from "./brain/owner-messages.ts";
 import { freshHubs, UsageStatus } from "./brain/usage-status.ts";
 import { CustomWatchers } from "./brain/watchers.ts";
 import { ThreadWatcher } from "./brain/watcher.ts";
-import { describeTalks, runCommand } from "./commands.ts";
+import { describeTalks } from "./commands.ts";
 import { config, repoRoot } from "./config.ts";
-import { type Person, Store, type Talk } from "./db.ts";
+import { leadOf, type Person, type Place, Store, type Talk } from "./db.ts";
 import { Gateway } from "./discord/gateway.ts";
 import type { PersonArrival } from "./discord/intake.ts";
 import { allMachines, registerSlash, thisMachine } from "./discord/slash.ts";
@@ -21,7 +22,8 @@ import { activity, isPublicProject } from "./github.ts";
 import { errorText, log } from "./lib/log.ts";
 import { oneLine, untrusted } from "./lib/text.ts";
 import { ago, clock } from "./lib/time.ts";
-import { Memory } from "./memory.ts";
+import { routeCommand } from "./lead-commands.ts";
+import { Memory, pruneFolders, scaffoldLeads } from "./memory.ts";
 import { T3Control } from "./t3/control.ts";
 import { T3Reader } from "./t3/reader.ts";
 import { checkSetup } from "./setup.ts";
@@ -61,7 +63,13 @@ const checkT3 = (): void => {
 };
 checkT3();
 const memory = new Memory(config.homeDir, () => store.watchers().map((watcher) => watcher.command));
-await memory.scaffold({ owner: config.ownerName, ownerId: config.ownerId, cli: join(repoRoot, "src", "cli.ts"), upload: config.upload ? "on" : "" });
+const scaffold = async (): Promise<void> => {
+  const leads = store.get("channel.assistants") ? "on" : "";
+  const values = { owner: config.ownerName, ownerId: config.ownerId, cli: join(repoRoot, "src", "cli.ts"), upload: config.upload ? "on" : "", leads };
+  await memory.scaffold(values);
+  if (leads) scaffoldLeads(config.leadsDir, values);
+};
+await scaffold();
 
 const usageHub = async (): Promise<UsageHub | null> => {
   const hubs = await freshHubs(control, log);
@@ -99,10 +107,22 @@ const gateway = new Gateway({
   },
   log,
   events: {
-    owner: (channel, arrivals, missed) => ownerMessages.arrived(channel, arrivals, missed),
-    ownerEdit: (edit) => ownerMessages.edited(edit),
-    ownerReaction: (channel, messageId, emoji) => brain.enqueue("reaction", channel, ownerReaction(store, channel, messageId, emoji)),
-    ownerTyping: (channel, typing) => brain.ownerTyping(channel, typing),
+    owner: (channel, arrivals, missed) => {
+      if (leadOf(channel) && !leads.arrived(channel, arrivals)) return;
+      ownerMessages.arrived(channel, arrivals, missed);
+    },
+    postDeleted: (id) => void leads.deleted(id).catch((error) => log(`Couldn't stop a deleted job: ${errorText(error)}`)),
+    ownerEdit: (edit) => {
+      if (edit.recent) leads.edited(edit.before.channel);
+      ownerMessages.edited(edit);
+    },
+    ownerReaction: (channel, messageId, emoji) => {
+      const lead = leadOf(channel);
+      const body = ownerReaction(store, channel, messageId, emoji);
+      if (lead) leads.tell(lead, body, "reaction");
+      else brain.enqueue("reaction", channel, body);
+    },
+    ownerTyping: (channel, typing) => (leadOf(channel) ? leads : brain).ownerTyping(channel, typing),
     connected: () => void usageStatus.refresh(true).catch((error) => log(`Couldn't show usage: ${errorText(error)}`)),
     person: (person, talk, arrivals) => personToBrain(person, talk, arrivals),
     guest: (person, messages, images, missed) => guests.queue(person, messages, images, missed),
@@ -151,7 +171,15 @@ const brain = new OwnerBrain({
   },
 });
 
-const ownerMessages = new OwnerMessages({ store, ownerId: config.ownerId, sending: (itemId) => brain.isSending(itemId) });
+const leads = new Leads({ config, store, chat: gateway, reader, control, shared: () => memory.shared(), log });
+
+const deliver = (target: Place, body: string): void => {
+  const lead = leadOf(target);
+  if (!lead) brain.enqueue("event", target, body);
+  else if (store.lead(lead)) leads.tell(lead, body);
+};
+
+const ownerMessages = new OwnerMessages({ store, ownerId: config.ownerId, sending: (itemId) => brain.isSending(itemId) || leads.isSending(itemId) });
 
 const guestDeps: GuestDeps = {
   config,
@@ -184,19 +212,20 @@ const watcher = new ThreadWatcher({
   linked: control,
   digestMinutes: config.digestMinutes,
   brainThread: () => brain.threadId,
-  emit: (target, body) => brain.enqueue("event", target, body),
+  isLead: (id) => leads.isLead(id),
+  emit: deliver,
 });
 
 const watchers = new CustomWatchers({ store, home: config.homeDir, log, emit: (target, body) => brain.enqueue("event", target, body) });
 
-const api = await startApi(config.dataDir, config.apiPort, (input) => runCommand({
+const api = await startApi(config.dataDir, config.apiPort, (input) => routeCommand({ leads, leadsDir: config.leadsDir, tellMain: (target, body) => brain.enqueue("event", target, body), main: {
   config, store, chat: gateway, reader, linked: control, machines, moveBack: new MoveBack(control, config.dataDir), memory,
   brainThread: () => brain.threadId,
   report: (target, body) => brain.enqueue("event", target, body),
   usage: usageText,
   watchers,
   takeOver: (userId) => guests.takeOver(userId),
-}, input)).catch((error) => fail(`Couldn't open the local API on port ${config.apiPort}: ${errorText(error)}`, true));
+} }, input)).catch((error) => fail(`Couldn't open the local API on port ${config.apiPort}: ${errorText(error)}`, true));
 
 try {
   await gateway.login(token);
@@ -221,10 +250,12 @@ await registerSlash({
   watchers: (stop) => {
     const names = stop === "all" ? store.watchers().map((watcher) => watcher.name) : stop ? [stop] : [];
     const stopped = names.filter((name) => watchers.remove(name));
-    const wakes = store.wakes().filter((wake) => wake.target !== "secret").map((wake) => `- ${clock(wake.due_at)}${wake.every_ms ? ", repeating" : ""}: ${oneLine(wake.body, 150)}`);
+    const wakes = store.wakes().filter((wake) => wake.target !== "secret" && !leadOf(wake.target)).map((wake) => `- ${clock(wake.due_at)}${wake.every_ms ? ", repeating" : ""}: ${oneLine(wake.body, 150)}`);
     return [stop ? `stopped: ${stopped.join(", ") || "nothing by that name"}` : "", `**watchers**\n${watchers.describe() || "- none"}`, `**reminders**\n${wakes.join("\n") || "- none"}`].filter(Boolean).join("\n");
   },
   fresh: () => brain.startFresh(),
+  leadTags: () => Object.keys(leads.models),
+  forumReady: scaffold,
   status: () => {
     const thread = brain.threadId ? reader.thread(brain.threadId) : null;
     return [
@@ -232,6 +263,7 @@ await registerSlash({
       thread ? `session: ${thread.title}, ${thread.state}, ${thread.model ?? "default model"}, ${thread.runtimeMode}` : "session: starts with your next message",
       `waiting to deliver: ${store.pendingInbox().length}`,
       `watching ${store.watches().length} threads, ${store.watchers().length} custom watchers, ${store.wakes().length} reminders`,
+      ...(store.get("channel.assistants") ? [`assistants: ${store.leads().filter((lead) => !lead.closed).length} open, forum ${gateway.forumState()}`] : []),
       `talking with: ${store.talks().map((talk) => `${store.person(talk.user_id)!.display_name} until ${clock(talk.ends_at)}`).join(", ") || "nobody"}`,
       `guest model: ${config.guest.model}`,
     ].join("\n");
@@ -254,15 +286,20 @@ const every = (ms: number, name: string, work: () => void | Promise<void>): Node
 
 const timers = [
   every(1_000, "Brain", () => (gateway.ready() && gateway.channelId("private") ? brain.tick() : undefined)),
+  every(1_000, "Leads", () => (gateway.ready() ? leads.tick() : undefined)),
+  every(5_000, "Lead limits", () => leads.enforce()),
   every(5_000, "Thread watcher", () => watcher.tick()),
   every(30_000, "Linked threads", () => watcher.checkLinked()),
   every(1_000, "Custom watchers", () => watchers.tick()),
   every(5_000, "Wakes", () => {
-    for (const wake of store.takeDueWakes()) brain.enqueue("event", wake.target, `[wake ${wake.id}${Date.now() - wake.due_at > 5 * 60_000 ? `, late: it was due ${clock(wake.due_at)} but you were offline. skip it if it no longer matters` : ""}] you set this: ${wake.body}`);
+    for (const wake of store.takeDueWakes()) deliver(wake.target, `[wake ${wake.id}${Date.now() - wake.due_at > 5 * 60_000 ? `, late: it was due ${clock(wake.due_at)} but you were offline. skip it if it no longer matters` : ""}] you set this: ${wake.body}`);
   }),
   every(60_000, "T3 check", checkT3),
   every(60_000, "Usage status", () => usageStatus.tick()),
-  every(6 * 3_600_000, "Cleanup", () => memory.prune()),
+  every(6 * 3_600_000, "Cleanup", () => {
+    memory.prune();
+    pruneFolders(config.leadsDir);
+  }),
 ];
 
 const shutdown = async (): Promise<void> => {

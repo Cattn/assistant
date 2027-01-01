@@ -1,4 +1,4 @@
-import type { Channel, InboxItem, InboxSource, Store } from "../db.ts";
+import type { InboxItem, InboxSource, Place, Store } from "../db.ts";
 import type { OwnerArrival, OwnerEdit } from "../discord/intake.ts";
 import { editedMessage, missedMessages, ownerMessage, withdrawnMessage } from "./envelope.ts";
 
@@ -24,9 +24,9 @@ export class OwnerMessages {
     return ownerMessage(store, ownerId, message, files, failed);
   }
 
-  arrived(channel: Channel, arrivals: OwnerArrival[], missed: boolean): void {
+  arrived(channel: Place, arrivals: OwnerArrival[], missed: boolean): void {
     for (const group of missed ? [arrivals] : arrivals.map((arrival) => [arrival])) {
-      this.deps.store.enqueue({
+      this.deps.store.lane(channel).enqueue({
         kind: "message", target: channel, body: this.write(group, missed), replyTo: group.at(-1)!.message.id,
         source: { type: "messages", missed, arrivals: group.map(({ message, files, failed }) => ({ id: message.id, files, failed })) },
       });
@@ -35,14 +35,15 @@ export class OwnerMessages {
 
   edited({ before, after, recent }: OwnerEdit): void {
     const { store } = this.deps;
-    const waiting = store.pendingInbox().filter((item) => !this.deps.sending(item.id));
+    const lane = store.lane(before.channel);
+    const waiting = lane.pendingInbox().filter((item) => !this.deps.sending(item.id));
     const unread = waiting.find((item) => item.source?.type === "messages" && item.source.arrivals.some(({ id }) => id === before.id));
     if (unread) return this.rewrite(unread, unread.source as Arrived);
     const earlier = waiting.find((item) => item.source?.type === "edit" && item.source.id === before.id);
     const known = earlier?.source?.type === "edit" ? earlier.source.before : before.body;
     if (earlier) store.dropInbox(earlier.id);
     if (!recent || after?.body === known) return;
-    store.enqueue({
+    lane.enqueue({
       kind: "message", target: before.channel, replyTo: before.id, source: { type: "edit", id: before.id, before: known },
       body: after ? editedMessage(after, known) : withdrawnMessage(before),
     });

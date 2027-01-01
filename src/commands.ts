@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Config } from "./config.ts";
-import type { Channel, Store } from "./db.ts";
+import { type Channel, leadOf, type Store } from "./db.ts";
 import type { Chat } from "./discord/chat.ts";
 import { type CustomWatchers, stateFile } from "./brain/watchers.ts";
 import { speaker, transcript } from "./brain/envelope.ts";
@@ -25,6 +25,7 @@ export interface CommandInput {
   argv: string[];
   stdin: string;
   cwd: string;
+  thread?: string;
 }
 
 export interface CommandDeps {
@@ -200,13 +201,14 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
       return removed > 1 ? `deleted, all ${removed} parts` : "deleted";
     }
     case "react":
+      if (leadOf(store.message(need(positionals[0], "message id"))?.channel ?? "private")) throw new Error("That's in a lead's post, leave it to the lead.");
       await chat.react(need(positionals[0], "message id"), need(positionals[1], "emoji"));
       return "reacted";
     case "show": {
       const message = store.message(messageId(positionals[0]));
       if (!message) throw new Error("No saved message with that id.");
       const text = transcript([message], () => `${message.channel} · ${speaker(message, config.ownerId)}`);
-      const safe = message.author_id === config.ownerId || (message.is_bot === 1 && message.channel !== "public");
+      const safe = message.author_id === config.ownerId || (message.is_bot === 1 && message.channel !== "public" && message.sender !== "lead");
       const images = values.files ? await chat.saveImages(message.id, imageLimits.perFetch) : null;
       const saved = !images ? [] : images.files.length || images.skipped.length
         ? [...images.files.map((path) => `(image: ${path})`), ...images.skipped.map((reason) => `(skipped ${reason})`)]
@@ -261,6 +263,7 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
       const id = need(positionals[0], "thread id");
       if (id === deps.brainThread()) throw new Error("That's your own thread.");
       const before = store.watches().find((watch) => watch.thread_id === id);
+      if (before && leadOf(before.target)) throw new Error("A lead is watching that one. Pass it on with lead pass.");
       const on = values.on !== undefined ? findEnvironment(await deps.linked.links(), need(values.on, "--on"))
         : before?.environment ? { environmentId: before.environment, label: before.environment_label } : null;
       const thread = on ? (await deps.linked.linkedThread(on.environmentId, id))?.thread : reader.thread(id);
@@ -274,10 +277,12 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
       return `watching "${thread.title}", its turns post to ${channel}${warning}`;
     }
     case "unwatch":
+      if (store.watches().some((watch) => watch.thread_id === positionals[0] && leadOf(watch.target))) throw new Error("A lead is watching that one.");
       return store.unwatch(need(positionals[0], "thread id")) ? "stopped watching" : "wasn't watching that";
     case "move": {
       const id = need(positionals[0], "thread id");
       if (id === deps.brainThread()) throw new Error("That's your own thread, it stays here.");
+      if (store.leadByThread(id)) throw new Error("That's a lead's own thread, it stays here.");
       if ((values.to === undefined) === (values.from === undefined)) throw new Error("Give --to MACHINE or --from MACHINE.");
       const machine = findEnvironment(await deps.linked.links(), need(values.to ?? values.from, "machine"));
       return (values.to === undefined ? bringThread : moveThread)(deps, id, machine, values.project?.trim());
@@ -320,7 +325,7 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
     case "watchers":
       return deps.watchers.describe() || "none";
     case "wakes":
-      return store.wakes().map((wake) => `${wake.id} · ${wake.target} · ${clock(wake.due_at)}${wake.every_ms ? ` · every ${Math.round(wake.every_ms / 60_000)}m` : ""} · ${oneLine(wake.body, 200)}`).join("\n") || "none";
+      return store.wakes().filter((wake) => !leadOf(wake.target)).map((wake) => `${wake.id} · ${wake.target} · ${clock(wake.due_at)}${wake.every_ms ? ` · every ${Math.round(wake.every_ms / 60_000)}m` : ""} · ${oneLine(wake.body, 200)}`).join("\n") || "none";
     case "unwake":
       return store.removeWake(Number(need(positionals[0], "wake id"))) ? "removed" : "no wake with that id";
     case "people": {

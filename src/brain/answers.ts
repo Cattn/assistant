@@ -1,4 +1,4 @@
-import type { Store, Turn } from "../db.ts";
+import type { BrainStore, Turn } from "../db.ts";
 import type { Answer, T3Reader } from "../t3/reader.ts";
 
 interface Sent {
@@ -18,7 +18,7 @@ export interface DueAnswer {
 }
 
 export interface AnswersDeps {
-  store: Store;
+  store: BrainStore;
   reader: Pick<T3Reader, "answers" | "messageOf">;
 }
 

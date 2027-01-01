@@ -162,7 +162,7 @@ test("only the owner can autocomplete and typing a provider works with a cold ca
   await registerSlash({
     gateway, store, ownerId, log: assert.fail, usage: async () => { reads++; return report; },
     threads: async () => "", machines: async () => [], activity: async () => "", watchers: () => "",
-    status: () => "", fresh: async () => {},
+    status: () => "", fresh: async () => {}, leadTags: () => [], forumReady: async () => {},
   });
   const send = (user: string, autocomplete: boolean) => new Promise<unknown>(resolve => {
     gateway.client.emit(Events.InteractionCreate, {

@@ -9,16 +9,17 @@ This is the code for a Discord assistant. If you were started here to work on th
 | `src/main.ts` | wiring only |
 | `src/config.ts` | every setting, read once from `.env` |
 | `src/db.ts` | the only file with SQL for our own database |
-| `src/brain/` | main brain delivery, model choice, guest agent and its queue, thread watcher, custom watchers, message formatting, `owner-messages.ts` for the owner's messages and edits in the inbox, `watchdog.ts` for stuck turns, `answers.ts` for which answers of a turn still have to be posted and what they reply to, `titles.ts` for the date in the thread's and group's name |
+| `src/brain/` | main brain delivery, model choice, guest agent and its queue, thread watcher, custom watchers, message formatting, `owner-messages.ts` for the owner's messages and edits in the inbox, `watchdog.ts` for stuck turns, `answers.ts` for which answers of a turn still have to be posted and what they reply to, `titles.ts` for the date in the thread's and group's name, `leads.ts` for the assistants in the forum: each has its own `OwnerBrain` on its own lane of the store |
 | `src/watch-host.ts` | wraps each custom watcher so it dies with the daemon. It has to stay detached, or Windows kills it before it can clean up |
 | `src/t3/` | the only files that touch T3 Code: `reader.ts` reads its database, `control.ts` writes through its CLI and socket, `compat.ts` has the tested version and warns when T3 changed, `settings.ts` reads a few named settings, `linked.ts` turns a thread from a linked machine into our own shape, `machines.ts` lists the threads on all of them and the providers there, `move.ts` moves a thread to one or back, `move-back.ts` has the optional sign-in on a linked machine for moving back |
 | `src/discord/` | the only files that import discord.js. `intake.ts` handles live and missed messages, `layout.ts` puts files between text |
 | `src/commands.ts` | everything the brain can run through `asst.mjs` |
+| `src/lead-commands.ts` | works out who is calling `asst.mjs`, what a lead can run, and the check before a lead's T3 tools |
 | `src/setup.ts` | checks at startup for what has to be installed |
 | `src/upload.ts` | the optional upload to the owner's server. When it isn't set up, the assistant's rules and command list don't mention it |
 | `src/charts/` | the `chart` command: `spec.ts` checks a spec, `theme.ts` makes the colors, `kinds/` lays out each kind, `page.ts` is what runs in the browser, `browser.ts` drives it, `command.ts` is the way in. `fonts/` has its font and license |
 | `src/memory.ts` | home folder setup and memory rules |
-| `home-template/` | the assistant's rules, starter memory and an empty `OWNER.md`. A line starting with `{{if name}}` is only kept when that value is set |
+| `home-template/` | the assistant's rules, starter memory and an empty `OWNER.md`. `leads/` has the rules for leads. A line starting with `{{if name}}` is only kept when that value is set |
 | `src/suggest.ts` | picks settings from how someone uses T3 Code, for `npm run setup:suggest` |
 | `src/env-file.ts` | the only code that writes `.env` |
 | `scripts/` | the background service, `service.ps1` for Windows and `systemd.ts` for Linux, and `setup.ts` with the setup commands |
@@ -52,6 +53,15 @@ This is the code for a Discord assistant. If you were started here to work on th
   - It only has `orchestration:operate`. T3 has nothing smaller, and with it someone could run agents there. So `src/t3/move-back.ts` only calls `threadHandoff.start` with it, for the one thread in the command. Don't use it to read, send, stop, adopt or anything else, and don't add a scope.
   - It's in `data/t3-move-back.json`, apart from T3's links. Never print or log it, or put a response from its requests in an error.
   - Here, `threadHandoff.adopt` is only for the thread that was just brought back, after `arrivedId` confirms it's that one. Never raise its permission mode, and never adopt a thread on the other machine.
+- Leads, the assistants in the optional forum, count as secret:
+  - Only the owner starts or reaches one, by user ID in `Gateway.placeOf` and `Intake`, or through the main brain with `lead`. Nobody else's posts and messages there are even saved.
+  - A lead's lane only takes its own post as a target. `Store.assertLane` and the lead's `chat` both refuse anything else. Keep both. Its posts have `sender` `lead` and never ping.
+  - Before every post and every tick, `forumState` checks that only the owner and the bot can see the forum. If not, leads stop and the owner is told in secret. Never fall back to another channel.
+  - `routeCommand` decides who calls by `T3CODE_THREAD_ID`, which T3 sets, and T3's record of who launched that thread. Never take a lead, post or channel from the arguments. A lead gets the list in `leadCommand`, its threads only get `tell`, and everything else is refused, `upload` too. A new command for leads needs a test.
+  - Only the main brain's thread can use `lead` and `leads`.
+  - Which threads are a lead's comes from `launchedFrom` in T3, never from the lead. `checkTool` runs as a hook before its T3 tools and is an allowlist. It blocks when the bot can't be reached. Only Claude sessions have that hook. For other providers, and for anything done in a shell, it's only a rule in `home-template/leads/AGENTS.md`. Don't describe it as more than that.
+  - Limits are enforced by `Leads.enforce` for every provider. Looser ones need a newer message from the owner in the post, or the main brain.
+  - A lead never writes shared memory. `remember` goes to the main brain as `untrusted()`, in secret.
 - Open T3's database per read and close it. Never write to it.
 - Everyone in the server sees the bot's status. It only ever shows Claude's two usage numbers.
 

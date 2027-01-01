@@ -1,18 +1,18 @@
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
-  ActionRowBuilder, ActivityType, ButtonBuilder, ButtonStyle, Client, ComponentType, DiscordAPIError, Events, GatewayIntentBits, MessageFlags, MessageReferenceType, OAuth2Scopes, Partials, PermissionFlagsBits, RESTJSONErrorCodes,
-  type Message, type TextChannel,
+  ActionRowBuilder, ActivityType, ButtonBuilder, ButtonStyle, Client, ComponentType, DiscordAPIError, Events, GatewayIntentBits, MessageFlags, MessageReferenceType, OAuth2Scopes, Partials, PermissionFlagsBits, type PermissionOverwrites, RESTJSONErrorCodes,
+  type AnyThreadChannel, ChannelType, type ForumChannel, type Message, type TextChannel,
 } from "discord.js";
 import type { Config } from "../config.ts";
-import { type Channel, type Person, relayAuthor, type Sender, type Store, type StoredMessage } from "../db.ts";
+import { type Channel, leadOf, leadPlace, type Person, type Place, relayAuthor, type Sender, type Store, type StoredMessage } from "../db.ts";
 import type { GuestImage } from "../brain/guest.ts";
 import { imageLimits, type SavedImages, saveImages } from "../lib/images.ts";
 import { errorText } from "../lib/log.ts";
 import { chunkMarkdown, forwardedBody, mentionedIds, nameThreads, type Part, redactSecrets, splitInline } from "../lib/text.ts";
 import { localDate } from "../lib/time.ts";
 import { shrinkVideo } from "../media.ts";
-import type { Chat, Outgoing, PostedNote, TrustRequest } from "./chat.ts";
+import type { Chat, Forum, ForumState, Outgoing, PostedNote, TrustRequest } from "./chat.ts";
 import { arrange, attachmentNames, partsText } from "./layout.ts";
 import { type Incoming, Intake, type IntakeEvents } from "./intake.ts";
 
@@ -23,8 +23,9 @@ const uploadLimit = [10_000_000, 10_000_000, 50_000_000, 100_000_000];
 const imageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 export interface GatewayEvents extends IntakeEvents {
-  ownerReaction(channel: Channel, messageId: string, emoji: string): void;
-  ownerTyping(channel: Channel, typing: boolean): void;
+  postDeleted?(id: string): void;
+  ownerReaction(channel: Place, messageId: string, emoji: string): void;
+  ownerTyping(channel: Place, typing: boolean): void;
   connected(): void;
 }
 
@@ -41,13 +42,19 @@ export const invitePermissions = [
   PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ManageChannels, PermissionFlagsBits.ManageRoles, PermissionFlagsBits.SendMessages,
   PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AddReactions,
   PermissionFlagsBits.UseExternalEmojis,
+  PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.ManageThreads,
 ];
 
-export const visibleToOthers = (channel: TextChannel, ownerId: string): boolean => {
+export const forumPermissions = [
+  PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.ManageThreads,
+  PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles,
+];
+
+export const visibleToOthers = (channel: TextChannel | ForumChannel, ownerId: string): boolean => {
   const { guild } = channel;
   const allowed = new Set([ownerId, guild.client.user.id, guild.members.me?.roles.botRole?.id]);
   if (channel.permissionsFor(guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel) ?? true) return true;
-  return channel.permissionOverwrites.cache.some((entry) => entry.allow.has(PermissionFlagsBits.ViewChannel) && !allowed.has(entry.id));
+  return channel.permissionOverwrites.cache.some((entry: PermissionOverwrites) => entry.allow.has(PermissionFlagsBits.ViewChannel) && !allowed.has(entry.id));
 };
 
 export const isAside = (text: string): boolean => text.trimStart().startsWith("//");
@@ -80,7 +87,7 @@ const snapshotText = (message: Message): string => {
   return parts.filter(Boolean).join("\n") || "(Discord supplied no forwarded content)";
 };
 
-export class Gateway implements Chat {
+export class Gateway implements Chat, Forum {
   readonly client: Client;
   private readonly deps: GatewayDeps;
   private readonly intake: Intake;
@@ -92,6 +99,7 @@ export class Gateway implements Chat {
       store: deps.store,
       ownerId: deps.config.ownerId,
       hasChannel: (channel) => this.channelId(channel) !== null,
+      newPosts: () => this.newPosts(),
       fetchAfter: async (channel, after, limit) => {
         const target = await this.textChannel(channel);
         return [...(await target.messages.fetch({ after, limit, cache: false })).values()].map((message) => this.incoming(message));
@@ -118,6 +126,7 @@ export class Gateway implements Chat {
       const channel = this.channelOf(typing.channel.id);
       if (channel && typing.user.id === deps.config.ownerId) deps.events.ownerTyping(channel, true);
     });
+    this.client.on(Events.ThreadDelete, (post) => deps.events.postDeleted?.(post.id));
     for (const event of [Events.ShardReady, Events.ShardResume] as const) {
       this.client.on(event, () => {
         deps.events.connected();
@@ -139,11 +148,69 @@ export class Gateway implements Chat {
     return this.deps.store.get(`channel.${channel}`);
   }
 
-  channelOf(id: string): Channel | null {
+  channelOf(id: string): Place | null {
     if (id === this.channelId("private")) return "private";
     if (id === this.channelId("public")) return "public";
     if (id === this.channelId("secret")) return "secret";
-    return null;
+    return this.deps.store.lead(id) ? leadPlace(id) : null;
+  }
+
+  private forum(): ForumChannel | null {
+    const id = this.deps.store.get("channel.assistants");
+    const found = id ? this.client.channels.cache.get(id) : null;
+    return found?.type === ChannelType.GuildForum ? found : null;
+  }
+
+  forumState(): ForumState {
+    const forum = this.forum();
+    return !forum ? "missing" : visibleToOthers(forum, this.deps.config.ownerId) ? "visible" : "hidden";
+  }
+
+  private async newPosts(): Promise<Place[]> {
+    const forum = this.forum();
+    const { store } = this.deps;
+    const since = store.get("channel.assistants.since");
+    if (!forum || !since) return [];
+    const [active, archived] = await Promise.all([forum.threads.fetchActive(false), forum.threads.fetchArchived({ limit: 50 }, false)]);
+    return [...active.threads.values(), ...archived.threads.values()].flatMap((post) => {
+      const known = store.lead(post.id) !== undefined;
+      if (!known && (post.ownerId !== this.deps.config.ownerId || BigInt(post.id) <= BigInt(since))) return [];
+      const place = leadPlace(post.id);
+      if (!store.get(`channel.${place}.since`)) store.set(`channel.${place}.since`, String(BigInt(post.id) - 1n));
+      const seen = store.get(`channel.${place}.seen`);
+      return !seen || BigInt(post.lastMessageId ?? post.id) > BigInt(seen) ? [place] : [];
+    });
+  }
+
+  private placeOf(message: Message): Place | null {
+    const place = this.channelOf(message.channelId);
+    if (place) return place;
+    const { channel } = message;
+    const forum = this.deps.store.get("channel.assistants");
+    return forum && channel?.isThread() && channel.parentId === forum && message.id === channel.id && message.author.id === this.deps.config.ownerId ? leadPlace(channel.id) : null;
+  }
+
+  async openPost(title: string, text: string, tag: string | null): Promise<string> {
+    const forum = this.forum();
+    if (!forum) throw new Error("The assistants forum isn't set up. They can make it with /setup.");
+    this.assertPostsHidden();
+    const [first = "", ...rest] = chunkMarkdown(this.clean("secret", text));
+    const appliedTags = forum.availableTags.filter((entry) => entry.name === tag).map((entry) => entry.id);
+    const post = await forum.threads.create({ name: title, autoArchiveDuration: 10_080, appliedTags, message: { content: first } });
+    const place = leadPlace(post.id);
+    this.record(place, { id: post.id, createdTimestamp: post.createdTimestamp ?? Date.now() }, first, [], null, "lead", post.id);
+    for (const chunk of rest) this.record(place, await post.send({ content: chunk }), chunk, [], null, "lead", post.id);
+    await post.members.add(this.deps.config.ownerId).catch((error) => this.deps.log(`Couldn't add the owner to a post: ${errorText(error)}`));
+    return post.id;
+  }
+
+  async closePost(id: string): Promise<void> {
+    const post = await this.client.channels.fetch(id);
+    if (post?.isThread()) await post.setArchived(true);
+  }
+
+  private assertPostsHidden(): void {
+    if (this.forumState() !== "hidden") throw new Error("The assistants forum is visible to other people or gone, so nothing was posted.");
   }
 
   async login(token: string): Promise<void> {
@@ -163,6 +230,7 @@ export class Gateway implements Chat {
     const attachments = attachmentsOf(message);
     const forwarded = isForward(message);
     return {
+      ...(message.channel?.isThread() ? { post: { title: message.channel.name, tags: this.tagNames(message.channel) } } : {}),
       id: message.id,
       authorId: message.author.id,
       username: message.author.username,
@@ -179,7 +247,19 @@ export class Gateway implements Chat {
     };
   }
 
-  private async textChannel(channel: Channel): Promise<TextChannel> {
+  private tagNames(post: AnyThreadChannel): string[] {
+    return this.forum()?.availableTags.filter((tag) => post.appliedTags.includes(tag.id)).map((tag) => tag.name) ?? [];
+  }
+
+  private async textChannel(channel: Place): Promise<TextChannel> {
+    const lead = leadOf(channel);
+    if (lead) {
+      const post = await this.client.channels.fetch(lead);
+      if (!post?.isThread() || post.parentId !== this.deps.store.get("channel.assistants")) throw new Error("That post is gone.");
+      this.assertPostsHidden();
+      return post as unknown as TextChannel;
+    }
+    if (channel !== "private" && channel !== "public" && channel !== "secret") throw new Error("No such channel.");
     const id = this.channelId(channel);
     if (!id) throw new Error(`The ${channel} channel isn't set up. Run /setup in Discord.`);
     const found = await this.client.channels.fetch(id);
@@ -193,14 +273,14 @@ export class Gateway implements Chat {
   }
 
   private async onMessage(message: Message): Promise<void> {
-    const channel = this.channelOf(message.channelId);
+    const channel = this.placeOf(message);
     if (!channel) return;
     if (message.author.id === this.deps.config.ownerId) this.deps.events.ownerTyping(channel, false);
     await this.intake.live(channel, this.incoming(message));
   }
 
   private async onEdit(message: Message): Promise<void> {
-    const channel = this.channelOf(message.channelId);
+    const channel = this.placeOf(message);
     if (!channel || message.author.bot || message.editedTimestamp === null) return;
     if (message.content || message.attachments.size || message.messageSnapshots.size) await this.intake.edited(channel, this.incoming(message));
   }
@@ -263,7 +343,7 @@ export class Gateway implements Chat {
     throw new Error(`${basename(file)} is ${(size / 1e6).toFixed(1)} MB, the limit here is ${limit / 1e6} MB.`);
   }
 
-  private clean(channel: Channel, text: string): string {
+  private clean(channel: Place, text: string): string {
     return redactSecrets(nameThreads(text, (id) => (channel === "public" ? null : this.deps.threadTitle(id))), this.deps.secrets);
   }
 
@@ -272,12 +352,12 @@ export class Gateway implements Chat {
     return { allowedMentions: { parse: [], users: users.slice(0, maxPings), repliedUser: true } };
   }
 
-  async send(channel: Channel, message: Outgoing, sender: Sender = "brain"): Promise<string[]> {
+  async send(channel: Place, message: Outgoing, sender: Sender = "brain"): Promise<string[]> {
     const target = await this.textChannel(channel);
     if (channel === "secret") this.assertHidden(target);
     const limit = uploadLimit[target.guild.premiumTier] ?? uploadLimit[0]!;
     const files = await Promise.all((message.files ?? []).slice(0, 10).map((file) => this.fit(file, limit)));
-    const arranged = sender === "brain" && message.parts ? await this.sendParts(channel, target, message.parts, files, message.replyTo ?? null) : null;
+    const arranged = sender !== "guest" && message.parts ? await this.sendParts(channel, target, message.parts, files, message.replyTo ?? null, sender) : null;
     if (arranged) return [arranged];
     const chunks = chunkMarkdown(this.clean(channel, message.text ?? ""));
     if (!chunks.length && files.length) chunks.push("");
@@ -296,12 +376,12 @@ export class Gateway implements Chat {
     return ids;
   }
 
-  private cleanParts(channel: Channel, parts: Part[]): Part[] | null {
+  private cleanParts(channel: Place, parts: Part[]): Part[] | null {
     const clean = parts.map((part) => ("text" in part ? { text: this.clean(channel, part.text) } : part));
     return partsText(clean) === this.clean(channel, partsText(parts)) ? clean : null;
   }
 
-  private async sendParts(channel: Channel, target: TextChannel, parts: Part[], files: string[], replyTo: string | null): Promise<string | null> {
+  private async sendParts(channel: Place, target: TextChannel, parts: Part[], files: string[], replyTo: string | null, sender: Sender): Promise<string | null> {
     const names = attachmentNames(files.map((file) => basename(file)));
     const clean = this.cleanParts(channel, parts);
     if (!clean || parts.filter((part) => "file" in part).length !== files.length) return null;
@@ -311,11 +391,11 @@ export class Gateway implements Chat {
     if (!components) return null;
     try {
       const sent = await target.send({
-        ...this.pings(...clean.flatMap((part) => ("text" in part ? [part.text] : []))),
+        ...(sender === "brain" ? this.pings(...clean.flatMap((part) => ("text" in part ? [part.text] : []))) : {}),
         components, flags: MessageFlags.IsComponentsV2, files: files.map((attachment, index) => ({ attachment, name: names[index]! })),
         ...(replyTo ? { reply: { messageReference: replyTo, failIfNotExists: false } } : {}),
       });
-      this.record(channel, sent, partsText(placed) || "(just attachments)", names, replyTo, "brain", sent.id, "parts");
+      this.record(channel, sent, partsText(placed) || "(just attachments)", names, replyTo, sender, sent.id, "parts");
       return sent.id;
     } catch (error) {
       if (!(error instanceof DiscordAPIError) || error.status >= 500) throw error;
@@ -391,7 +471,7 @@ export class Gateway implements Chat {
     return `${(await this.textChannel(stored.channel)).url}/${messageId}`;
   }
 
-  private record(channel: Channel, sent: Message, body: string, files: string[], replyTo: string | null, sender: Sender | null, post: string | null = null, layout: StoredMessage["layout"] = null, author = this.botId, name = "you"): void {
+  private record(channel: Place, sent: Pick<Message, "id" | "createdTimestamp">, body: string, files: string[], replyTo: string | null, sender: Sender | null, post: string | null = null, layout: StoredMessage["layout"] = null, author = this.botId, name = "you"): void {
     this.deps.store.saveMessage({
       id: sent.id, channel, author_id: author, author_name: name, is_bot: 1, body, reply_to: replyTo,
       attachments: JSON.stringify(files.map((file) => basename(file))), created_at: sent.createdTimestamp, sender, post, layout,
@@ -419,7 +499,7 @@ export class Gateway implements Chat {
     this.client.user?.setPresence({ activities: text ? [{ name: text, type: ActivityType.Custom }] : [] });
   }
 
-  typing(channel: Channel): void {
+  typing(channel: Place): void {
     void this.textChannel(channel).then((target) => target.sendTyping()).catch(() => undefined);
   }
 

@@ -4,6 +4,7 @@
 - [Commands](#commands)
 - [The secret channel](#the-secret-channel)
 - [Other people](#other-people)
+- [Assistants for one job](#assistants-for-one-job)
 - [Your threads](#your-threads)
 - [Watchers and reminders](#watchers-and-reminders)
 - [When it was offline](#when-it-was-offline)
@@ -35,7 +36,7 @@ Only you can use these.
 | `/people` | who it knows |
 | `/fresh` | save memory and clear the thread's context |
 | `/status` | is everything running, and who it's talking with |
-| `/setup` | make the channels, or pick existing ones |
+| `/setup` | make the channels, or pick existing ones. Also for the optional [assistants forum](#assistants-for-one-job) |
 
 ## The secret channel
 
@@ -89,6 +90,21 @@ A trusted person can also reach the brain by using Discord's reply on one of its
 Either way, their words are never treated as coming from you. The brain's own notes go to secret or private, and it answers in public on purpose. Blocking or untrusting someone ends it right away.
 
 Images they send this way are saved in the assistant's inbox: png, jpeg, gif or webp, up to 8 MB each and 4 per message. The brain can also fetch images from any earlier message, up to 10 at once.
+
+## Assistants for one job
+
+Optional. In a forum only you can see, every post is its own assistant that runs one job: it starts T3 threads, checks their work, and tells you in the post when something matters. It doesn't block the main one.
+
+**Set it up** with `/setup make_assistants:True`, or pick your own forum with `/setup assistants:`. If the bot says it lacks permissions, open the link it gives you once. Run `/fresh` afterwards, so the main assistant knows about it.
+
+- **Start one**: make a post. The title is its name, the first message is the job. A tag picks the model. Or ask the main assistant to start one.
+- **Limits**: 3 agents at once and 8 hours, on any account, unless you say otherwise, like "5 agents, only on `claude_work`, until tonight". It names them in its first answer. The bot stops threads that go over. To change them, write it in the post.
+- **When it's done** it posts the result and closes the post. Write there again to wake it up, with all it knew and a new stretch of time.
+- **Deleting a post** stops it and its threads.
+- It can't use the three channels, ping or talk to others, upload, or change memory and settings. It hands things worth keeping to the main assistant.
+- If someone else gets access to the forum, all of them stop posting and you're told in secret. Server admins and the owner can always see it, like the secret channel.
+
+What holds it to its own threads: the bot checks T3 Code's tools before a Claude lead uses them. On other models that's only a rule it's told, and so is anything it runs in a shell, since it has full access to your computer like the main assistant.
 
 ## Your threads
 

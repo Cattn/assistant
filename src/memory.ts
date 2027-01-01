@@ -27,6 +27,28 @@ const walk = (directory: string): string[] =>
       })
     : [];
 
+const render = (file: string, values: Record<string, string>): string => readFileSync(join(template, file), "utf8")
+  .replace(/^\{\{if (\w+)\}\}(.*\r?\n)/gm, (_match, key: string, line: string) => (values[key] ? line : ""))
+  .replace(/\{\{(\w+)\}\}/g, (_match, key: string) => values[key] ?? "");
+
+const cliUrl = pathToFileURL(join(repoRoot, "src", "cli.ts")).href;
+
+export const scaffoldLeads = (folder: string, values: Record<string, string>): void => {
+  for (const name of ["notes", "scratch", "outbox", ".claude"]) mkdirSync(join(folder, name), { recursive: true });
+  const command = join(folder, "asst.mjs");
+  writeFileSync(join(folder, "AGENTS.md"), render("leads/AGENTS.md", values));
+  writeFileSync(join(folder, "CLAUDE.md"), "@AGENTS.md\n");
+  writeFileSync(command, `process.env.ASSISTANT_LEAD = "1";\nawait import(${JSON.stringify(cliUrl)});\n`);
+  const hook = { type: "command", command: `node "${command.replaceAll("\\", "/")}" hook -`, timeout: 30 };
+  writeFileSync(join(folder, ".claude", "settings.json"), `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: "mcp__t3-code__.*", hooks: [hook] }] } }, null, 2)}\n`);
+};
+
+export const pruneFolders = (home: string, now = Date.now()): void => {
+  for (const [folder, days] of [["inbox", 30], ["outbox", 14], ["scratch", 14]] as const) {
+    for (const path of walk(join(home, folder))) if (now - statSync(path).mtimeMs > days * day) rmSync(path, { force: true });
+  }
+};
+
 export class Memory {
   readonly home: string;
 
@@ -41,13 +63,10 @@ export class Memory {
     for (const folder of ["memory/projects", "memory/topics", "watchers", "journal", "inbox", "outbox", "scratch"]) mkdirSync(join(this.home, folder), { recursive: true });
     cpSync(join(template, "memory"), join(this.home, "memory"), { recursive: true, force: false });
     cpSync(join(template, "OWNER.md"), join(this.home, "OWNER.md"), { force: false });
-    const rules = readFileSync(join(template, "AGENTS.md"), "utf8")
-      .replace(/^\{\{if (\w+)\}\}(.*\r?\n)/gm, (_match, key: string, line: string) => (values[key] ? line : ""))
-      .replace(/\{\{(\w+)\}\}/g, (_match, key: string) => values[key] ?? "");
-    writeFileSync(join(this.home, "AGENTS.md"), rules);
+    writeFileSync(join(this.home, "AGENTS.md"), render("AGENTS.md", values));
     writeFileSync(join(this.home, "CLAUDE.md"), "@AGENTS.md\n@OWNER.md\n");
     writeFileSync(join(this.home, ".gitignore"), "inbox/\noutbox/\nscratch/\nwatchers/.state/\n");
-    writeFileSync(join(this.home, "asst.mjs"), `import ${JSON.stringify(pathToFileURL(join(repoRoot, "src", "cli.ts")).href)};\n`);
+    writeFileSync(join(this.home, "asst.mjs"), `import ${JSON.stringify(cliUrl)};\n`);
     if (!existsSync(join(this.home, ".git"))) await this.git("init", "-q");
   }
 
@@ -93,18 +112,25 @@ export class Memory {
   }
 
   prune(now = Date.now()): void {
-    for (const [folder, days] of [["inbox", 30], ["outbox", 14], ["scratch", 14]] as const) {
-      for (const path of walk(join(this.home, folder))) if (now - statSync(path).mtimeMs > days * day) rmSync(path, { force: true });
-    }
+    pruneFolders(this.home, now);
+  }
+
+  private ownerRules(): string[] {
+    const owner = join(this.home, "OWNER.md");
+    return existsSync(owner) ? [`<owner_rules file="OWNER.md">\n${readFileSync(owner, "utf8").trim()}\n</owner_rules>`] : [];
+  }
+
+  shared(): string {
+    const preferences = join(this.home, "memory", "preferences.md");
+    return [...this.ownerRules(), ...(existsSync(preferences) ? [`<memory file="memory/preferences.md">\n${readFileSync(preferences, "utf8").trim()}\n</memory>`] : [])].join("\n\n");
   }
 
   context(): string {
     const read = (name: string): string => readFileSync(join(this.home, "memory", name), "utf8").trim();
     const list = (folder: string): string[] => walk(join(this.home, "memory", folder)).map((path) => relative(this.home, path).replaceAll("\\", "/"));
-    const owner = join(this.home, "OWNER.md");
     const journals = walk(join(this.home, "journal")).sort().slice(-2);
     return [
-      ...(existsSync(owner) ? [`<owner_rules file="OWNER.md">\n${readFileSync(owner, "utf8").trim()}\n</owner_rules>`] : []),
+      ...this.ownerRules(),
       `<memory file="memory/goals.md">\n${read("goals.md")}\n</memory>`,
       `<memory file="memory/preferences.md">\n${read("preferences.md")}\n</memory>`,
       `other memory files: ${[...list("projects"), ...list("topics")].join(", ") || "none yet"}`,

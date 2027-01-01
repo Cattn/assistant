@@ -176,8 +176,8 @@ export class T3Control {
     return this.dispatch({ type: "queued-message.promote-to-steer", threadId, queuedRunId, targetRunId });
   }
 
-  interrupt(threadId: string, runId: string): Promise<void> {
-    return this.dispatch({ type: "run.interrupt", threadId, runId, reason: "Stopped by the Discord bot's watchdog, not by a person" });
+  interrupt(threadId: string, runId: string, reason = "Stopped by the Discord bot's watchdog, not by a person"): Promise<void> {
+    return this.dispatch({ type: "run.interrupt", threadId, runId, reason });
   }
 
   forceStop(threadId: string, runId: string): Promise<void> {

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { Config } from "../config.ts";
-import type { Channel, InboxItem, InboxKind, Store, Target, Turn } from "../db.ts";
+import type { BrainStore, InboxItem, InboxKind, Place, Target, Turn } from "../db.ts";
 import type { Chat } from "../discord/chat.ts";
 import { errorText } from "../lib/log.ts";
 import { extractMedia, isSilent, placeFiles } from "../lib/text.ts";
@@ -60,15 +60,22 @@ interface Steered {
   doneAt: number | null;
 }
 
+export interface Identity {
+  place: Place;
+  project: string;
+  title: string;
+}
+
 export interface OwnerBrainDeps {
   config: Pick<Config, "homeDir" | "brain">;
-  store: Store;
-  chat: Chat;
+  identity?: Identity;
+  store: BrainStore;
+  chat: Pick<Chat, "send" | "typing">;
   reader: Pick<T3Reader, "projects" | "thread" | "activeRun" | "runForMessage" | "whereSentRunWent" | "runStatus" | "answers" | "messageOf" | "usageLimit" | "runAfter" | "activity" | "groupOf">;
   control: Pick<T3Control, "send" | "sendFresh" | "start" | "addProject" | "steer" | "setModel" | "setFullAccess" | "keepOpen" | "interrupt" | "forceStop" | "rename" | "renameGroup">;
   pickModel: (current: ModelPick["use"]) => Promise<ModelPick>;
   bootstrap: () => string;
-  afterTurn: () => Promise<void>;
+  afterTurn: (completed: boolean) => Promise<void>;
   log: (message: string) => void;
 }
 
@@ -89,7 +96,7 @@ export class OwnerBrain {
   private warnedDown = false;
   private modelCheckedAt = 0;
   private readonly sending = new Set<number>();
-  private readonly ownerTypedAt = new Map<Channel, number>();
+  private readonly ownerTypedAt = new Map<Place, number>();
 
   constructor(deps: OwnerBrainDeps) {
     this.deps = deps;
@@ -107,7 +114,7 @@ export class OwnerBrain {
     this.deps.store.enqueue({ kind, target, body, replyTo });
   }
 
-  ownerTyping(channel: Channel, typing: boolean, now = Date.now()): void {
+  ownerTyping(channel: Place, typing: boolean, now = Date.now()): void {
     if (typing) this.ownerTypedAt.set(channel, now);
     else this.ownerTypedAt.delete(channel);
   }
@@ -128,7 +135,7 @@ export class OwnerBrain {
   }
 
   async tick(now = Date.now()): Promise<void> {
-    void this.titles.tick(now);
+    if (!this.deps.identity) void this.titles.tick(now);
     if (this.flushing) return;
     this.flushing = true;
     this.watchdog.tick(now);
@@ -161,7 +168,7 @@ export class OwnerBrain {
     const waiting = this.deps.store.pendingInbox().find((item) => item.kind === "message" && item.target !== "none");
     if (waiting && this.failures >= 2 && !this.warnedDown) {
       this.warnedDown = true;
-      const channel = waiting.target as Channel;
+      const channel = waiting.target as Place;
       await this.deps.chat
         .send(channel, { text: downNote[channel === "public" ? "public" : "hidden"], replyTo: waiting.reply_to })
         .catch((sendError) => this.deps.log(`Couldn't post that T3 is down: ${errorText(sendError)}`));
@@ -243,7 +250,7 @@ export class OwnerBrain {
       if (isBusy(status)) {
         if (this.answers.steered(turn.run_id)) await this.postEarly(turn);
         const health = status === "queued" ? "fine" : await this.watchdog.check(turn, now);
-        if (health === "unstoppable") await this.tell(turn, "a turn of mine is stuck and t3 won't stop it, so i can't answer until it's gone. force stop the Assistant thread in t3");
+        if (health === "unstoppable") await this.tell(turn, `a turn of mine is stuck and t3 won't stop it, so i can't answer until it's gone. force stop ${this.deps.identity ? "my" : "the Assistant"} thread in t3`);
         if (health !== "fine") continue;
         if (!typed && turn.target !== "none" && status !== "queued" && now - this.lastTyping >= typingEvery) {
           this.deps.chat.typing(turn.target);
@@ -270,7 +277,7 @@ export class OwnerBrain {
       if (status === "completed" && last) await this.post(turn.target, last);
       else if (status === "failed") await this.tell(turn, failedNote[turn.target === "public" ? "public" : "hidden"]);
     }
-    await this.deps.afterTurn().catch((error) => this.deps.log(`After-turn work failed: ${errorText(error)}`));
+    await this.deps.afterTurn(status === "completed").catch((error) => this.deps.log(`After-turn work failed: ${errorText(error)}`));
     const wrapUpWaiting = this.deps.store.pendingInbox().some((item) => item.body === wrapUp || (item.target === "none" && item.source?.type === "retry"));
     if (this.deps.store.get("brain.wrapping") === turn.thread_id && turn.target === "none" && !wrapUpWaiting) {
       this.deps.store.set("brain.wrapping", null);
@@ -301,7 +308,7 @@ export class OwnerBrain {
   }
 
   private async tell(turn: Turn, text: string): Promise<void> {
-    const channel = turn.target === "none" ? "private" : turn.target;
+    const channel = turn.target === "none" ? this.deps.identity?.place ?? "private" : turn.target;
     await this.deps.chat.send(channel, { text, replyTo: turn.reply_to }).catch((error) => this.deps.log(`Couldn't post about a turn that went wrong: ${errorText(error)}`));
   }
 
@@ -313,7 +320,7 @@ export class OwnerBrain {
     }
   }
 
-  private async post(channel: Channel, { text: answer, replyTo }: DueAnswer): Promise<void> {
+  private async post(channel: Place, { text: answer, replyTo }: DueAnswer): Promise<void> {
     if (isSilent(answer)) return;
     const media = extractMedia(answer);
     const placed = placeFiles(media.text, media.files, (file) => resolve(this.deps.config.homeDir, file));
@@ -403,14 +410,14 @@ export class OwnerBrain {
     }
     const { homeDir, brain } = this.deps.config;
     const find = () => this.deps.reader.projects().find((project) => samePath(project.root, homeDir));
-    if (!find()) await this.deps.control.addProject(homeDir, "Assistant");
+    if (!find()) await this.deps.control.addProject(homeDir, this.deps.identity?.project ?? "Assistant");
     const project = find();
     if (!project) throw new Error(`T3 Code didn't register ${homeDir} as a project.`);
     const pick = await this.deps.pickModel(this.using);
     const choice = brain[pick.use] ?? brain.default;
     const started = await this.deps.control.start({
       project: project.id,
-      title: titleFor(Date.now()),
+      title: this.deps.identity?.title ?? titleFor(Date.now()),
       message: this.deps.bootstrap(),
       choice,
     });

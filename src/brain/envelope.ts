@@ -1,4 +1,4 @@
-import { type Channel, type Person, relayAuthor, type RelayedNote, type Store, type StoredMessage, type Talk } from "../db.ts";
+import { type Channel, leadOf, type Person, type Place, relayAuthor, type RelayedNote, type Store, type StoredMessage, type Talk } from "../db.ts";
 import { missedAfter, type OwnerArrival, type PersonArrival } from "../discord/intake.ts";
 import type { SavedImages } from "../lib/images.ts";
 import { messageExcerpt, oneLine, truncate, untrusted } from "../lib/text.ts";
@@ -9,6 +9,8 @@ const noteFollowUps = 3;
 const noteLimit = 5;
 const missedBudget = 60_000;
 
+const placeName = (place: Place): string => (leadOf(place) ? "post" : place);
+
 const describeNote = (note: RelayedNote): string => {
   const about = `note ${note.note_id} · ${clock(note.created_at)} · user id ${note.user_id}, ${note.tier} when they sent it · about public message ${note.public_id}`;
   return note.tier === "trusted"
@@ -18,7 +20,7 @@ const describeNote = (note: RelayedNote): string => {
 
 const recentNotes = (store: Store, messages: StoredMessage[]): string => {
   const found = messages
-    .filter((message) => message.channel !== "public" && !message.reply_to)
+    .filter((message) => (message.channel === "private" || message.channel === "secret") && !message.reply_to)
     .flatMap((message) => store.notesBefore(message, noteWindow, noteFollowUps, noteLimit));
   const notes = [...new Map(found.map((note) => [note.note_id, note])).values()].sort((a, b) => a.created_at - b.created_at);
   if (!notes.length) return "";
@@ -103,7 +105,7 @@ const block = (store: Store, ownerId: string, arrival: OwnerArrival, max: number
   const { message, files, failed } = arrival;
   const cut = message.body.length > max;
   return [
-    `[${message.channel} · msg ${message.id} · ${clock(message.created_at)}${late ? ` · sent ${ago(message.created_at)}` : ""}]`,
+    `[${placeName(message.channel)} · msg ${message.id} · ${clock(message.created_at)}${late ? ` · sent ${ago(message.created_at)}` : ""}]`,
     messageExcerpt(message.body, max),
     cut ? `(cut short, \`show ${message.id}\` has all of it)` : "",
     message.reply_to ? quote(store, ownerId, message.reply_to) : "",
@@ -120,13 +122,13 @@ export const missedMessages = (store: Store, ownerId: string, arrivals: OwnerArr
   const max = total > missedBudget ? Math.max(200, Math.floor(missedBudget / arrivals.length)) : Number.POSITIVE_INFINITY;
   const many = arrivals.length > 1;
   return [
-    `[caught up · ${arrivals[0]!.message.channel} · now ${clock(now)}] ${many ? `these ${arrivals.length} messages were` : "this message was"} sent while you were offline${many ? ", oldest first. handle them together, with one reply" : ""}. skip anything that's out of date, already answered, or changed by a later message.`,
+    `[caught up · ${placeName(arrivals[0]!.message.channel)} · now ${clock(now)}] ${many ? `these ${arrivals.length} messages were` : "this message was"} sent while you were offline${many ? ", oldest first. handle them together, with one reply" : ""}. skip anything that's out of date, already answered, or changed by a later message.`,
     ...arrivals.map((arrival) => block(store, ownerId, arrival, max, true)),
     recentNotes(store, arrivals.map(({ message }) => message)),
   ].filter(Boolean).join("\n\n");
 };
 
-const editedHeader = (message: StoredMessage): string => `[${message.channel} · msg ${message.id} · ${clock(message.created_at)} · edited]`;
+const editedHeader = (message: StoredMessage): string => `[${placeName(message.channel)} · msg ${message.id} · ${clock(message.created_at)} · edited]`;
 
 export const editedMessage = (message: StoredMessage, before: string): string => [
   `${editedHeader(message)} they changed this message after you got it.`,
@@ -141,10 +143,10 @@ export const withdrawnMessage = (message: StoredMessage): string => [
   "drop it if you haven't finished, and don't answer it. if you already did something they'd want undone, say so in one line. otherwise finish with NO_REPLY if that's all this turn is for.",
 ].join("\n");
 
-export const ownerReaction = (store: Store, channel: Channel, messageId: string, emoji: string): string => {
+export const ownerReaction = (store: Store, channel: Place, messageId: string, emoji: string): string => {
   const message = store.message(messageId);
   const body = message ? `: "${messageExcerpt(message.body, 300)}"` : "";
-  return `[reaction · ${channel}] they reacted ${emoji} to your message ${messageId}${body}\nif it answers something you asked, act on it. otherwise NO_REPLY.`;
+  return `[reaction · ${placeName(channel)}] they reacted ${emoji} to your message ${messageId}${body}\nif it answers something you asked, act on it. otherwise NO_REPLY.`;
 };
 
 export const speaker = (message: StoredMessage, ownerId: string): string => {

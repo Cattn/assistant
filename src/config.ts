@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { type ModelChoice, parseChoice } from "./brain/model.ts";
+import { type ModelChoice, namedChoices, parseChoice } from "./brain/model.ts";
 import type { UploadTarget } from "./upload.ts";
 
 export const repoRoot = resolve(import.meta.dirname, "..");
@@ -35,6 +35,7 @@ export const config = {
   ownerId: text("OWNER_ID") ?? "",
   ownerName: text("OWNER_NAME") ?? "the owner",
   homeDir: path("HOME_DIR", "~/assistant-home"),
+  leadsDir: path("LEADS_DIR", "~/assistant-leads"),
   dataDir: path("DATA_DIR", join(repoRoot, "data")),
   apiPort: number("API_PORT", 47830),
   t3Home: path("T3CODE_HOME", "~/.t3"),
@@ -53,6 +54,7 @@ export const config = {
     perPersonPer10Min: number("GUEST_PER_PERSON_PER_10_MIN", 15),
     perHour: number("GUEST_PER_HOUR", 80),
   },
+  leadModels: namedChoices(text("LEAD_MODELS") ?? ""),
   chartColor: text("CHART_COLOR"),
   digestMinutes: number("DIGEST_MINUTES", 30),
   upload,

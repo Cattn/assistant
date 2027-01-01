@@ -3,17 +3,22 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export type Channel = "private" | "public" | "secret";
-export type Target = Channel | "none";
+export type LeadPlace = `lead:${string}`;
+export type Place = Channel | LeadPlace;
+export type Target = Place | "none";
 export type Tier = "trusted" | "known" | "blocked";
 export type InboxKind = "message" | "reaction" | "event" | "talk";
-export type Sender = "brain" | "guest";
+export type Sender = "brain" | "guest" | "lead";
+
+export const leadPlace = (id: string): LeadPlace => `lead:${id}`;
+export const leadOf = (place: Target): string | null => (place.startsWith("lead:") ? place.slice(5) : null);
 
 export const relayAuthor = "guest-relay";
 export const talkMessages = 100;
 
 export interface StoredMessage {
   id: string;
-  channel: Channel;
+  channel: Place;
   author_id: string;
   author_name: string;
   is_bot: number;
@@ -85,8 +90,23 @@ export interface Wake {
   body: string;
   due_at: number;
   every_ms: number | null;
-  target: Channel;
+  target: Place;
 }
+
+export interface Lead {
+  id: string;
+  title: string;
+  model: string;
+  agents: number;
+  time_ms: number;
+  ends_at: number;
+  accounts: string;
+  limits_at: number;
+  closed: number;
+  created_at: number;
+}
+
+export type BrainStore = Pick<Store, "get" | "set" | "enqueue" | "pendingInbox" | "markDelivered" | "addTurn" | "turns" | "endTurn">;
 
 export interface Talk {
   id: number;
@@ -102,7 +122,7 @@ export interface Watch {
   thread_id: string;
   note: string;
   last_key: string;
-  target: Channel;
+  target: Place;
   environment: string;
   environment_label: string;
 }
@@ -178,11 +198,16 @@ export class Store {
         thread_id TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', last_key TEXT NOT NULL DEFAULT '',
         target TEXT NOT NULL DEFAULT 'private', environment TEXT NOT NULL DEFAULT '', environment_label TEXT NOT NULL DEFAULT ''
       );
+      CREATE TABLE IF NOT EXISTS leads (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, model TEXT NOT NULL, agents INTEGER NOT NULL, time_ms INTEGER NOT NULL,
+        ends_at INTEGER NOT NULL, accounts TEXT NOT NULL, limits_at INTEGER NOT NULL, closed INTEGER NOT NULL, created_at INTEGER NOT NULL
+      );
     `);
     const columns = this.rows<{ name: string }>("PRAGMA table_info(messages)");
     for (const name of ["sender", "post", "layout"]) if (!columns.some((column) => column.name === name)) this.db.exec(`ALTER TABLE messages ADD COLUMN ${name} TEXT`);
     const inboxColumns = this.rows<{ name: string }>("PRAGMA table_info(inbox)");
     if (!inboxColumns.some((column) => column.name === "source")) this.db.exec("ALTER TABLE inbox ADD COLUMN source TEXT");
+    for (const table of ["inbox", "turns"]) if (!this.rows<{ name: string }>(`PRAGMA table_info(${table})`).some((column) => column.name === "lane")) this.db.exec(`ALTER TABLE ${table} ADD COLUMN lane TEXT NOT NULL DEFAULT ''`);
     const wakeColumns = this.rows<{ name: string }>("PRAGMA table_info(wakes)");
     if (!wakeColumns.some((column) => column.name === "target")) this.db.exec("ALTER TABLE wakes ADD COLUMN target TEXT NOT NULL DEFAULT 'private'");
     const watchColumns = this.rows<{ name: string }>("PRAGMA table_info(watches)");
@@ -249,11 +274,11 @@ export class Store {
     return this.row("SELECT * FROM messages WHERE id = ?", id);
   }
 
-  lastFromPeople(channel: Channel): string | null {
+  lastFromPeople(channel: Place): string | null {
     return this.row<{ id: string }>("SELECT id FROM messages WHERE channel = ? AND is_bot = 0 ORDER BY created_at DESC, id DESC LIMIT 1", channel)?.id ?? null;
   }
 
-  history(channel: Channel, limit: number, before = Number.MAX_SAFE_INTEGER): StoredMessage[] {
+  history(channel: Place, limit: number, before = Number.MAX_SAFE_INTEGER): StoredMessage[] {
     return this.rows<StoredMessage>(
       "SELECT * FROM messages WHERE channel = ? AND created_at < ? ORDER BY created_at DESC, id DESC LIMIT ?",
       channel, before, limit,
@@ -399,15 +424,35 @@ export class Store {
     return at === undefined ? null : at + windowMs;
   }
 
-  enqueue(item: { kind: InboxKind; target: Target; body: string; replyTo?: string | null; source?: InboxSource }): number {
+  lane(place: Place): BrainStore {
+    if (!leadOf(place)) return this;
+    const key = (name: string): string => name.replace(/^brain\./, `${place}.`);
+    return {
+      get: (name) => this.get(key(name)),
+      set: (name, value) => this.set(key(name), value),
+      enqueue: (item) => this.enqueue(item, place),
+      pendingInbox: () => this.pendingInbox(place),
+      markDelivered: (ids) => this.markDelivered(ids),
+      addTurn: (turn) => this.addTurn(turn, place),
+      turns: () => this.turns(place),
+      endTurn: (runId) => this.endTurn(runId),
+    };
+  }
+
+  private assertLane(target: Target, lane: string): void {
+    if (target !== "none" && (leadOf(target) ? target : "") !== lane) throw new Error("A lead's turns only go to its own post.");
+  }
+
+  enqueue(item: { kind: InboxKind; target: Target; body: string; replyTo?: string | null; source?: InboxSource }, lane = ""): number {
+    this.assertLane(item.target, lane);
     return this.run(
-      "INSERT INTO inbox (kind, target, body, reply_to, created_at, source) VALUES (?, ?, ?, ?, ?, ?)",
-      item.kind, item.target, item.body, item.replyTo ?? null, Date.now(), item.source ? JSON.stringify(item.source) : null,
+      "INSERT INTO inbox (kind, target, body, reply_to, created_at, source, lane) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      item.kind, item.target, item.body, item.replyTo ?? null, Date.now(), item.source ? JSON.stringify(item.source) : null, lane,
     );
   }
 
-  pendingInbox(): InboxItem[] {
-    return this.rows<Omit<InboxItem, "source"> & { source: string | null }>("SELECT id, kind, target, body, reply_to, created_at, source FROM inbox WHERE delivered_at IS NULL ORDER BY id LIMIT 200")
+  pendingInbox(lane = ""): InboxItem[] {
+    return this.rows<Omit<InboxItem, "source"> & { source: string | null }>("SELECT id, kind, target, body, reply_to, created_at, source FROM inbox WHERE delivered_at IS NULL AND lane = ? ORDER BY id LIMIT 200", lane)
       .map((item) => ({ ...item, source: item.source ? (JSON.parse(item.source) as InboxSource) : null }));
   }
 
@@ -423,23 +468,24 @@ export class Store {
     for (const id of ids) this.run("UPDATE inbox SET delivered_at = ? WHERE id = ?", Date.now(), id);
   }
 
-  addTurn(turn: Omit<Turn, "created_at">): void {
+  addTurn(turn: Omit<Turn, "created_at">, lane = ""): void {
+    this.assertLane(turn.target, lane);
     this.run(
-      `INSERT INTO turns VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO turns (run_id, thread_id, target, reply_to, created_at, lane) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(run_id) DO UPDATE SET reply_to = excluded.reply_to, target = excluded.target`,
-      turn.run_id, turn.thread_id, turn.target, turn.reply_to, Date.now(),
+      turn.run_id, turn.thread_id, turn.target, turn.reply_to, Date.now(), lane,
     );
   }
 
-  turns(): Turn[] {
-    return this.rows("SELECT * FROM turns ORDER BY created_at");
+  turns(lane = ""): Turn[] {
+    return this.rows("SELECT run_id, thread_id, target, reply_to, created_at FROM turns WHERE lane = ? ORDER BY created_at", lane);
   }
 
   endTurn(runId: string): void {
     this.run("DELETE FROM turns WHERE run_id = ?", runId);
   }
 
-  addWake(body: string, dueAt: number, everyMs: number | null, target: Channel = "private"): number {
+  addWake(body: string, dueAt: number, everyMs: number | null, target: Place = "private"): number {
     return this.run("INSERT INTO wakes (body, due_at, every_ms, target) VALUES (?, ?, ?, ?)", body, dueAt, everyMs, target);
   }
 
@@ -462,7 +508,7 @@ export class Store {
     return due;
   }
 
-  watch(threadId: string, note: string, target: Channel | null = null, on: { environmentId: string; label: string } | null = null): Channel {
+  watch(threadId: string, note: string, target: Place | null = null, on: { environmentId: string; label: string } | null = null): Place {
     const channel = target ?? this.watches().find((watch) => watch.thread_id === threadId)?.target ?? "private";
     this.run(`INSERT INTO watches (thread_id, note, target, environment, environment_label) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(thread_id) DO UPDATE SET note = excluded.note, target = excluded.target, environment = excluded.environment, environment_label = excluded.environment_label`,
@@ -472,6 +518,35 @@ export class Store {
 
   reportChannel(): Channel {
     return this.watches().some((watch) => watch.target === "secret") ? "secret" : "private";
+  }
+
+  saveLead(lead: Lead): void {
+    this.run(
+      `INSERT OR REPLACE INTO leads (id, title, model, agents, time_ms, ends_at, accounts, limits_at, closed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      lead.id, lead.title, lead.model, lead.agents, lead.time_ms, lead.ends_at, lead.accounts, lead.limits_at, lead.closed, lead.created_at,
+    );
+  }
+
+  updateLead(id: string, changes: Partial<Omit<Lead, "id">>): void {
+    const current = this.lead(id);
+    if (current) this.saveLead({ ...current, ...changes });
+  }
+
+  lead(id: string): Lead | undefined {
+    return this.row("SELECT * FROM leads WHERE id = ?", id);
+  }
+
+  leads(): Lead[] {
+    return this.rows("SELECT * FROM leads ORDER BY closed, created_at DESC");
+  }
+
+  leadByThread(threadId: string): Lead | undefined {
+    return this.row("SELECT leads.* FROM kv JOIN leads ON kv.key = 'lead:' || leads.id || '.thread' WHERE kv.value = ?", threadId);
+  }
+
+  forgetPlace(place: LeadPlace): void {
+    this.run("DELETE FROM watches WHERE target = ?", place);
+    this.run("DELETE FROM wakes WHERE target = ?", place);
   }
 
   unwatch(threadId: string): boolean {

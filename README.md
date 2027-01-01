@@ -43,6 +43,7 @@ others ──► #public ──► guest agent ──► answers, or passes a me
 - **Private** is for everyday use. The bot only listens to you there, so it's fine if a friend can read it.
 - **Secret** is for things nobody else should see.
 - **Public** is where other people can ask it things.
+- **Assistants**, optional, is a forum where [each post is its own assistant](docs/using-it.md#assistants-for-one-job) that runs one bigger job.
 
 The **main brain** is a normal T3 Code thread with full access to your computer. Only you can tell it what to do, and you can open the thread to see what it does.
 

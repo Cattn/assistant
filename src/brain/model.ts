@@ -46,6 +46,13 @@ export const parseChoice = (value: string): ModelChoice => {
   return { provider, model, options };
 };
 
+export const namedChoices = (value: string): Record<string, ModelChoice> => Object.fromEntries(value.split(",").map((part) => part.trim()).filter(Boolean).map((part) => {
+  const at = part.indexOf("=");
+  const name = part.slice(0, at).trim();
+  if (at < 1 || name.includes(":") || name.length > 20) throw new Error(`"${part}" should look like name=provider:model:option=value, with a name up to 20 characters.`);
+  return [name, parseChoice(part.slice(at + 1))];
+}));
+
 const isReset = (window: UsageWindow, now: number): boolean => window.resetsAt !== undefined && Date.parse(window.resetsAt) <= now;
 
 const isFull = (window: UsageWindow, now: number): boolean => !isReset(window, now) && window.usedPercent >= full;

@@ -1,4 +1,4 @@
-import type { Channel, Store, Watch } from "../db.ts";
+import type { Place, Store, Watch } from "../db.ts";
 import { oneLine, truncate, untrusted } from "../lib/text.ts";
 import { type T3Control, T3Refusal } from "../t3/control.ts";
 import { arrivedId } from "../t3/linked.ts";
@@ -22,7 +22,8 @@ export interface WatcherDeps {
   linked: Pick<T3Control, "linkedThread">;
   digestMinutes: number;
   brainThread: () => string | null;
-  emit: (target: Channel, body: string) => void;
+  isLead?: (threadId: string) => boolean;
+  emit(target: Place, body: string): void;
 }
 
 const describe: Record<string, string> = {
@@ -132,7 +133,7 @@ export class ThreadWatcher {
   private checkOthers(now: number): void {
     const watched = new Set(this.deps.store.watches().map((watch) => watch.thread_id));
     for (const thread of this.deps.reader.threads(now - day)) {
-      if (thread.threadId === this.deps.brainThread() || watched.has(thread.threadId)) continue;
+      if (thread.threadId === this.deps.brainThread() || this.deps.isLead?.(thread.threadId) || watched.has(thread.threadId)) continue;
       const key = `${thread.runId}:${thread.state}`;
       const previous = this.seen.get(thread.threadId);
       if (previous === key) continue;

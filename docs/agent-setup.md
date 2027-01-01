@@ -184,6 +184,7 @@ Then look at the end of `data/assistant.log`. `Logged in as ...` means it works.
 2. In that server, they type `/setup` and send it. If Discord doesn't show the command, they restart Discord and try again.
 3. It makes a private, a public and a secret channel, and answers with links to them. They can also pick channels they already have, with the options of `/setup`.
 4. Have them read that answer. It warns them if someone else can see the secret channel.
+5. Optional, and fine to leave for later: a forum for [bigger jobs](using-it.md#assistants-for-one-job), with `/setup make_assistants:True`.
 
 ## 8. Say hi
 

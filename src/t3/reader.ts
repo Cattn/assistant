@@ -24,6 +24,7 @@ export interface ThreadInfo {
   createdAt: string;
   prs: { url: string; state: string }[];
   handoff?: Handoff;
+  launchedFrom?: string;
 }
 
 export interface Answer {
@@ -114,6 +115,7 @@ interface ThreadRow {
   model: string | null;
   prs: string | null;
   handoff: string | null;
+  launched_from: string | null;
   run_id: string | null;
   run_status: string | null;
   completed_at: string | null;
@@ -131,6 +133,7 @@ const threadSelect = `
     json_extract(t.payload_json, '$.modelSelection.model') AS model,
     json_extract(t.payload_json, '$.pullRequests') AS prs,
     json_extract(t.payload_json, '$.handoff') AS handoff,
+    json_extract(t.payload_json, '$.launchedFrom.threadId') AS launched_from,
     r.run_id, r.status AS run_status, json_extract(r.payload_json, '$.completedAt') AS completed_at,
     (SELECT run_id FROM orchestration_v2_projection_runs
       WHERE thread_id = t.thread_id AND status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS NOT 1
@@ -174,6 +177,7 @@ const toThread = (row: ThreadRow): ThreadInfo => ({
   createdAt: row.created_at,
   prs: (JSON.parse(row.prs ?? "[]") as { url?: string; state?: string }[]).flatMap((pr) => (pr.url ? [{ url: pr.url, state: pr.state ?? "unknown" }] : [])),
   ...(row.handoff ? { handoff: JSON.parse(row.handoff) as Handoff } : {}),
+  ...(row.launched_from ? { launchedFrom: row.launched_from } : {}),
 });
 
 interface ItemPayload {
@@ -288,6 +292,24 @@ export class T3Reader {
       const row = db.prepare(`${threadSelect} WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.thread_id = ?`).get(threadId) as unknown as ThreadRow | undefined;
       return row ? toThread(row) : null;
     });
+  }
+
+  startedBy(threadId: string): ThreadInfo[] {
+    return this.read((db) =>
+      (db.prepare(`${threadSelect} WHERE t.deleted_at IS NULL AND t.thread_id <> ?1 AND t.thread_id IN (
+        WITH RECURSIVE links(id, origin) AS MATERIALIZED (
+          SELECT thread_id, json_extract(payload_json, '$.launchedFrom.threadId') FROM orchestration_v2_projection_threads
+            WHERE json_extract(payload_json, '$.launchedFrom.threadId') IS NOT NULL),
+        started(id) AS (SELECT ?1 UNION SELECT links.id FROM started JOIN links ON links.origin = started.id)
+        SELECT id FROM started) ORDER BY t.created_at`).all(threadId) as unknown as ThreadRow[]).map(toThread));
+  }
+
+  origins(threadId: string): string[] {
+    return this.read((db) => db.prepare(`WITH RECURSIVE origin(id) AS (
+        SELECT ?1 UNION
+        SELECT coalesce(json_extract(t.payload_json, '$.launchedFrom.threadId'), json_extract(t.payload_json, '$.lineage.parentThreadId'))
+          FROM origin JOIN orchestration_v2_projection_threads t ON t.thread_id = origin.id)
+      SELECT id FROM origin WHERE id IS NOT NULL AND id <> ?1`).all(threadId).map((row) => String(row.id)));
   }
 
   groupOf(threadId: string): { threadId: string; group: ThreadGroup }[] {

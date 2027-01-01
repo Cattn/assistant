@@ -1,4 +1,4 @@
-import type { Store } from "../db.ts";
+import type { BrainStore } from "../db.ts";
 import { errorText } from "../lib/log.ts";
 import { localDate } from "../lib/time.ts";
 import type { T3Control } from "../t3/control.ts";
@@ -12,7 +12,7 @@ const maxFailures = 3;
 export const titleFor = (time: number): string => `Assistant ${localDate(time)}`;
 
 export interface BrainTitlesDeps {
-  store: Store;
+  store: BrainStore;
   reader: Pick<T3Reader, "thread" | "groupOf">;
   control: Pick<T3Control, "rename" | "renameGroup">;
   log: (message: string) => void;

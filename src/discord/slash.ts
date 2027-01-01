@@ -1,14 +1,14 @@
 import { usageMessages, usageSuggestions } from "./usage.ts";
 import type { LimitsReport } from "../t3/limits.ts";
 import {
-  ActionRowBuilder, ChannelType, type ChatInputCommandInteraction, Events, type Guild, type Interaction, MessageFlags, OverwriteType, PermissionFlagsBits, SlashCommandBuilder, StringSelectMenuBuilder, type StringSelectMenuInteraction, type TextChannel,
+  ActionRowBuilder, ChannelType, type ForumChannel, type ChatInputCommandInteraction, Events, type Guild, type Interaction, MessageFlags, OverwriteType, PermissionFlagsBits, SlashCommandBuilder, StringSelectMenuBuilder, type StringSelectMenuInteraction, type TextChannel,
 } from "discord.js";
 import type { Store, Tier } from "../db.ts";
 import { errorText } from "../lib/log.ts";
 import { chunkMarkdown, oneLine } from "../lib/text.ts";
 import { ago } from "../lib/time.ts";
 import type { LinkedEnvironment } from "../t3/linked.ts";
-import { type Gateway, visibleToOthers } from "./gateway.ts";
+import { forumPermissions, type Gateway, visibleToOthers } from "./gateway.ts";
 
 export const allMachines = "all";
 export const thisMachine = "here";
@@ -26,6 +26,8 @@ export interface SlashDeps {
   watchers: (stop: string | null) => string;
   status: () => string;
   fresh: () => Promise<void>;
+  leadTags: () => string[];
+  forumReady: () => Promise<void>;
   log: (message: string) => void;
 }
 
@@ -35,7 +37,9 @@ const commands = [
   new SlashCommandBuilder().setName("setup").setDescription("Pick or create the private, public and secret channels")
     .addChannelOption((option) => option.setName("private").setDescription("Existing channel where only you talk to it").addChannelTypes(ChannelType.GuildText))
     .addChannelOption((option) => option.setName("public").setDescription("Existing channel for everyone").addChannelTypes(ChannelType.GuildText))
-    .addChannelOption((option) => option.setName("secret").setDescription("Existing channel only you can see").addChannelTypes(ChannelType.GuildText)),
+    .addChannelOption((option) => option.setName("secret").setDescription("Existing channel only you can see").addChannelTypes(ChannelType.GuildText))
+    .addChannelOption((option) => option.setName("assistants").setDescription("Optional: existing forum only you can see, where each post is its own assistant").addChannelTypes(ChannelType.GuildForum))
+    .addBooleanOption((option) => option.setName("make_assistants").setDescription("Optional: make that forum")),
   new SlashCommandBuilder().setName("threads").setDescription("T3 threads: needs you, working, inactive, recently settled"),
   new SlashCommandBuilder().setName("activity").setDescription("Recent commits and PRs"),
   new SlashCommandBuilder().setName("usage").setDescription("T3 Code usage limits, account balances and resets")
@@ -66,20 +70,56 @@ export const machineMenu = (links: LinkedEnvironment[], picked: string | null = 
   );
 };
 
-const lockToOwner = async (channel: TextChannel, guild: Guild, ownerId: string, botId: string): Promise<void> => {
+const lockToOwner = async (channel: TextChannel | ForumChannel, guild: Guild, ownerId: string, botId: string): Promise<void> => {
   await channel.permissionOverwrites.set([
     { id: guild.roles.everyone.id, type: OverwriteType.Role, deny: [PermissionFlagsBits.ViewChannel] },
     ...[ownerId, botId].map((id) => ({
       id, type: OverwriteType.Member,
-      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AddReactions],
+      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AddReactions, ...(channel.type === ChannelType.GuildForum ? [PermissionFlagsBits.SendMessagesInThreads, ...(id === botId ? [PermissionFlagsBits.ManageThreads] : [])] : [])],
     })),
   ]);
+};
+
+const addTags = async (forum: ForumChannel, names: string[]): Promise<void> => {
+  const missing = names.filter((name) => !forum.availableTags.some((tag) => tag.name === name));
+  if (missing.length) await forum.setAvailableTags([...forum.availableTags, ...missing.map((name) => ({ name }))]);
 };
 
 export const registerSlash = async (deps: SlashDeps): Promise<void> => {
   const { gateway, store } = deps;
   const client = gateway.client;
   const register = (guild: Guild): Promise<unknown> => guild.commands.set(commands).catch((error) => deps.log(`Couldn't register commands in ${guild.name}: ${errorText(error)}`));
+
+  const setupForum = async (interaction: ChatInputCommandInteraction, guild: Guild, picked: ForumChannel | null): Promise<string> => {
+    const me = guild.members.me;
+    if (!me?.permissions.has(forumPermissions)) return `assistants: not set up. i need the Manage Threads and Send Messages in Threads permissions, open this link again to give them: <${gateway.invite}>`;
+    if (!picked && gateway.forumState() !== "missing") {
+      picked = guild.channels.cache.get(store.get("channel.assistants")!) as ForumChannel;
+    }
+    if (picked && visibleToOthers(picked, deps.ownerId)) return `assistants: other people can see <#${picked.id}>, so i didn't set it up. hide it from everyone but you and me first`;
+    if (picked && !picked.permissionsFor(me).has(forumPermissions)) return `assistants: not set up. i can't see, post or manage posts in <#${picked.id}>`;
+    try {
+      const forum = picked ?? await guild.channels.create({
+        name: "assistants", type: ChannelType.GuildForum, topic: "each post is its own assistant for one job. the title is its name, the first message is the job",
+        defaultAutoArchiveDuration: 10_080,
+        parent: (guild.channels.cache.get(gateway.channelId("secret") ?? "") as TextChannel | undefined)?.parentId ?? null,
+        permissionOverwrites: [
+          { id: guild.roles.everyone.id, type: OverwriteType.Role, deny: [PermissionFlagsBits.ViewChannel] },
+          { id: client.user!.id, type: OverwriteType.Member, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
+        ],
+      });
+      if (!picked) await lockToOwner(forum, guild, deps.ownerId, client.user!.id);
+      await addTags(forum, deps.leadTags());
+      if (store.get("channel.assistants") !== forum.id) {
+        store.set("channel.assistants", forum.id);
+        store.set("channel.assistants.since", interaction.id);
+      }
+      await deps.forumReady();
+      return `assistants: <#${forum.id}> (only you). make a post there to start one`;
+    } catch (error) {
+      return `assistants: that failed: ${errorText(error)}`;
+    }
+  };
 
   const setup = async (interaction: ChatInputCommandInteraction): Promise<string> => {
     const guild = interaction.guild;
@@ -118,9 +158,12 @@ export const registerSlash = async (deps: SlashDeps): Promise<void> => {
       store.set("channel.secret", channel.id);
       store.set("channel.secret.seen", interaction.id);
     }
+    const pickedForum = interaction.options.getChannel("assistants") as ForumChannel | null;
+    if (pickedForum || interaction.options.getBoolean("make_assistants")) notes.push(await setupForum(interaction, guild, pickedForum));
+    const hidden = `the secret channel${store.get("channel.assistants") ? " and the assistants forum" : ""}`;
     const admins = guild.roles.cache.filter((role) => role.permissions.has(PermissionFlagsBits.Administrator) && !role.managed && role.id !== guild.roles.everyone.id);
-    if (guild.ownerId !== deps.ownerId) notes.push("heads up: you don't own this server, and its owner can see the secret channel");
-    if (admins.size) notes.push(`heads up: anyone with an admin role can see the secret channel (${admins.map((role) => role.name).join(", ")})`);
+    if (guild.ownerId !== deps.ownerId) notes.push(`heads up: you don't own this server, and its owner can see ${hidden}`);
+    if (admins.size) notes.push(`heads up: anyone with an admin role can see ${hidden} (${admins.map((role) => role.name).join(", ")})`);
     return [`private: <#${gateway.channelId("private")}>`, `public: <#${gateway.channelId("public")}> (anyone can talk to me there, no ping needed)`, `secret: <#${gateway.channelId("secret")}> (only you)`, ...notes].join("\n");
   };
 

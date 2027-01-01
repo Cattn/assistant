@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PermissionFlagsBits, PermissionsBitField } from "discord.js";
 import { type CommandDeps, runCommand } from "../src/commands.ts";
-import { type Channel, type Sender, Store, type StoredMessage } from "../src/db.ts";
+import { type Channel, type Place, type Sender, Store, type StoredMessage } from "../src/db.ts";
 import type { Chat, Outgoing, PostedNote, TrustRequest } from "../src/discord/chat.ts";
 import { Gateway } from "../src/discord/gateway.ts";
 import type { SavedImages } from "../src/lib/images.ts";
@@ -72,7 +72,7 @@ export const token = "super-secret-bot-token";
 export const fakeDiscord = () => {
   const store = new Store(":memory:");
   const posts = new Map<string, string>();
-  const typing: [Channel, boolean][] = [];
+  const typing: [Place, boolean][] = [];
   const connects: number[] = [];
   const raw = new Map<string, Record<string, unknown>>();
   const state = { secretVisible: false, next: 100, refuse: null as Error | null };

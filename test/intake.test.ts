@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { missedMessages } from "../src/brain/envelope.ts";
 import { type GuestDeps, guestPrompt } from "../src/brain/guest.ts";
-import { type Channel, type Person, relayAuthor, Store, type StoredMessage } from "../src/db.ts";
+import { type Channel, type Person, type Place, relayAuthor, Store, type StoredMessage } from "../src/db.ts";
 import { type Incoming, Intake, type OwnerArrival } from "../src/discord/intake.ts";
 import { message, ownerId, strangerId } from "./helpers.ts";
 
@@ -11,12 +11,12 @@ const hour = 60 * minute;
 
 const setup = () => {
   const store = new Store(":memory:");
-  const discord: Record<Channel, Incoming[]> = { private: [], public: [], secret: [] };
-  const owner: { channel: Channel; arrivals: OwnerArrival[]; missed: boolean }[] = [];
+  const discord: Record<string, Incoming[]> = { private: [], public: [], secret: [] };
+  const owner: { channel: Place; arrivals: OwnerArrival[]; missed: boolean }[] = [];
   const guests: { person: Person; message: StoredMessage; missed: StoredMessage[] }[] = [];
   const logs: string[] = [];
   let fetches = 0;
-  let down: Channel[] = [];
+  let down: Place[] = [];
   let next = 1_000;
   for (const name of ["private", "public", "secret"]) store.set(`channel.${name}.seen`, "1000");
   const intake = new Intake({
@@ -25,7 +25,7 @@ const setup = () => {
       fetches += 1;
       await new Promise((resolve) => setImmediate(resolve));
       if (down.includes(channel)) throw new Error("no internet");
-      return discord[channel].filter((entry) => BigInt(entry.id) > BigInt(after)).slice(0, limit).reverse();
+      return discord[channel]!.filter((entry) => BigInt(entry.id) > BigInt(after)).slice(0, limit).reverse();
     },
     events: {
       owner: (channel, arrivals, missed) => {
@@ -42,7 +42,7 @@ const setup = () => {
       id: String(++next), authorId, username: `user${authorId}`, displayName: `User ${authorId}`, ignore, body: () => body, replyTo: null, forwarded: false, attachments: [],
       createdAt: Date.now() - age, download: async () => ({ files: [], failed: [] }), images: async () => [], saveImages: async () => ({ files: [], skipped: [] }),
     };
-    discord[channel].push(incoming);
+    discord[channel]!.push(incoming);
     return incoming;
   };
   return { store, intake, post, owner, guests, logs, setDown: (...channels: Channel[]) => (down = channels), fetches: () => fetches, nextId: () => String(++next) };

@@ -1,5 +1,5 @@
 import type { GuestImage } from "../brain/guest.ts";
-import type { Channel, Person, Store, StoredMessage, Talk } from "../db.ts";
+import { type Channel, leadOf, type Person, type Place, type Store, type StoredMessage, type Talk } from "../db.ts";
 import type { SavedImages } from "../lib/images.ts";
 import { errorText } from "../lib/log.ts";
 
@@ -18,7 +18,13 @@ const sweepEvery = 60_000;
 const firstRetry = 5_000;
 const discordEpoch = 1_420_070_400_000;
 
+export interface PostInfo {
+  title: string;
+  tags: string[];
+}
+
 export interface Incoming {
+  post?: PostInfo;
   id: string;
   authorId: string;
   username: string;
@@ -35,6 +41,7 @@ export interface Incoming {
 }
 
 export interface OwnerArrival {
+  post?: PostInfo;
   message: StoredMessage;
   files: string[];
   failed: string[];
@@ -51,7 +58,7 @@ export interface PersonArrival extends SavedImages {
 }
 
 export interface IntakeEvents {
-  owner(channel: Channel, arrivals: OwnerArrival[], missed: boolean): void;
+  owner(channel: Place, arrivals: OwnerArrival[], missed: boolean): void;
   ownerEdit(edit: OwnerEdit): void;
   person(person: Person, talk: Talk | null, arrivals: PersonArrival[]): void;
   guest(person: Person, messages: StoredMessage[], images: GuestImage[], missed: StoredMessage[]): void;
@@ -61,7 +68,8 @@ export interface IntakeDeps {
   store: Store;
   ownerId: string;
   hasChannel: (channel: Channel) => boolean;
-  fetchAfter: (channel: Channel, after: string, limit: number) => Promise<Incoming[]>;
+  newPosts?: () => Promise<Place[]>;
+  fetchAfter(channel: Place, after: string, limit: number): Promise<Incoming[]>;
   events: IntakeEvents;
   log: (message: string) => void;
 }
@@ -73,7 +81,7 @@ const idAt = (time: number): string => String(BigInt(time - discordEpoch) << 22n
 export class Intake {
   private readonly deps: IntakeDeps;
   private readonly taking = new Map<string, Promise<void>>();
-  private readonly lastError = new Map<Channel, string>();
+  private readonly lastError = new Map<Place, string>();
   private running: Promise<void> | null = null;
   private again = false;
   private waiting = false;
@@ -105,7 +113,7 @@ export class Intake {
     return this.run();
   }
 
-  async live(channel: Channel, message: Incoming): Promise<void> {
+  async live(channel: Place, message: Incoming): Promise<void> {
     await this.track([message], async () => {
       if (Date.now() - message.createdAt > missedAfter) await this.recover();
       else await this.running;
@@ -124,7 +132,12 @@ export class Intake {
     do {
       this.again = false;
       ok = true;
-      for (const channel of ["private", "secret", "public"] as const) {
+      const posts = await this.deps.newPosts?.().catch((error) => {
+        ok = false;
+        this.deps.log(`Couldn't look for missed posts: ${errorText(error)}`);
+        return [];
+      });
+      for (const channel of ["private", "secret", "public", ...(posts ?? [])] as Place[]) {
         try {
           await this.catchUp(channel);
           this.lastError.delete(channel);
@@ -142,7 +155,7 @@ export class Intake {
     this.sweepAt = Date.now() + sweepEvery;
   }
 
-  private start(channel: Channel): string {
+  private start(channel: Place): string {
     const { store } = this.deps;
     const seen = store.get(`channel.${channel}.seen`);
     if (seen) return seen;
@@ -150,9 +163,9 @@ export class Intake {
     return known.length ? known.reduce((a, b) => (newer(a, b) ? a : b)) : idAt(Date.now());
   }
 
-  private async catchUp(channel: Channel): Promise<void> {
+  private async catchUp(channel: Place): Promise<void> {
     const { store } = this.deps;
-    if (!this.deps.hasChannel(channel)) return;
+    if (!leadOf(channel) && !this.deps.hasChannel(channel as Channel)) return;
     const from = this.start(channel);
     const found: Incoming[] = [];
     let after = from;
@@ -167,7 +180,7 @@ export class Intake {
     if (!current || newer(after, current)) store.set(`channel.${channel}.seen`, after);
   }
 
-  async edited(channel: Channel, message: Incoming): Promise<void> {
+  async edited(channel: Place, message: Incoming): Promise<void> {
     const { store, ownerId, events } = this.deps;
     await this.running;
     await this.taking.get(message.id);
@@ -205,7 +218,7 @@ export class Intake {
     }
   }
 
-  private async take(channel: Channel, messages: Incoming[]): Promise<void> {
+  private async take(channel: Place, messages: Incoming[]): Promise<void> {
     const { store, ownerId } = this.deps;
     const now = Date.now();
     const fresh = messages.filter((message) => !message.ignore && !store.message(message.id));
@@ -216,7 +229,7 @@ export class Intake {
     if (channel === "public") await this.takeGuests(fresh.filter((message) => message.authorId !== ownerId), now);
   }
 
-  private stored(channel: Channel, message: Incoming): StoredMessage {
+  private stored(channel: Place, message: Incoming): StoredMessage {
     return {
       id: message.id, channel, author_id: message.authorId, author_name: message.displayName, is_bot: 0,
       body: message.body() || (message.attachments.length ? "(just attachments)" : "(no text)"),
@@ -224,13 +237,13 @@ export class Intake {
     };
   }
 
-  private async takeOwner(channel: Channel, messages: Incoming[], missed: boolean): Promise<void> {
+  private async takeOwner(channel: Place, messages: Incoming[], missed: boolean): Promise<void> {
     const { store, events } = this.deps;
     const loaded: { incoming: Incoming; files: string[]; failed: string[] }[] = [];
     for (const incoming of messages) loaded.push({ incoming, ...(await incoming.download()) });
     store.transaction(() => {
       const arrivals = loaded
-        .map(({ incoming, files, failed }) => ({ message: this.stored(channel, incoming), files, failed }))
+        .map(({ incoming, files, failed }) => ({ message: this.stored(channel, incoming), files, failed, ...(incoming.post ? { post: incoming.post } : {}) }))
         .filter(({ message }) => store.saveMessage(message));
       if (arrivals.length) events.owner(channel, arrivals, missed);
     });

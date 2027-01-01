@@ -1,4 +1,4 @@
-import type { Store, Turn } from "../db.ts";
+import type { BrainStore, Turn } from "../db.ts";
 import { errorText } from "../lib/log.ts";
 import type { T3Control } from "../t3/control.ts";
 import type { T3Reader } from "../t3/reader.ts";
@@ -22,7 +22,7 @@ interface Seen {
 }
 
 export interface WatchdogDeps {
-  store: Store;
+  store: BrainStore;
   reader: Pick<T3Reader, "activity">;
   control: Pick<T3Control, "interrupt" | "forceStop">;
   limitMs: number;
