@@ -1,4 +1,4 @@
-import { stateOf, type ThreadInfo } from "./reader.ts";
+import { threadRun, type ThreadInfo } from "./reader.ts";
 
 export interface LinkedEnvironment {
   environmentId: string;
@@ -27,29 +27,31 @@ export interface ThreadSnapshot {
     settledAt?: string | null;
     snoozedUntil?: string | null;
   };
-  runs: { id: string; ordinal: number; status: string }[];
+  runs: { id: string; ordinal: number; status: string; completedAt?: string | null; queueHeld?: boolean }[];
   runtimeRequests: { status: string }[];
   messages: { runId: string | null; role: string; text: string; streaming: boolean; createdAt: string }[];
 }
 
 export const toLinkedThread = ({ thread, runs, runtimeRequests, messages }: ThreadSnapshot): LinkedThread | null => {
   if (thread.deletedAt || thread.archivedAt) return null;
-  const run = runs.filter((entry) => entry.status !== "cancelled").sort((a, b) => b.ordinal - a.ordinal)[0];
+  const latest = runs.filter((entry) => entry.status !== "cancelled").sort((a, b) => b.ordinal - a.ordinal);
+  const run = latest.find((entry) => entry.status !== "queued");
+  const queued = latest.find((entry) => entry.status === "queued" && !entry.queueHeld);
+  const current = threadRun(run?.id ?? null, run?.status ?? null, run?.completedAt ?? null, queued?.id ?? null,
+    runtimeRequests.some((request) => request.status === "pending"));
   const override = thread.settledOverride ?? null;
   const settledAt = thread.settledAt ?? null;
-  const last = messages.filter((message) => run && message.runId === run.id && message.role === "assistant" && !message.streaming)
+  const last = messages.filter((message) => current.runId && message.runId === current.runId && message.role === "assistant" && !message.streaming)
     .reduce<ThreadSnapshot["messages"][number] | null>((latest, message) => (latest && Date.parse(latest.createdAt) > Date.parse(message.createdAt) ? latest : message), null);
   return {
     thread: {
       threadId: thread.id,
       projectId: thread.projectId,
       title: thread.title,
-      state: stateOf({ pending: runtimeRequests.some((request) => request.status === "pending"), runStatus: run?.status ?? null }),
+      ...current,
       settled: override === "settled" || (override === null && settledAt !== null),
       settledAt,
       snoozed: Boolean(thread.snoozedUntil && Date.parse(thread.snoozedUntil) > Date.now()),
-      runId: run?.id ?? null,
-      runStatus: run?.status ?? null,
       provider: thread.modelSelection?.instanceId ?? null,
       model: thread.modelSelection?.model ?? null,
       runtimeMode: thread.runtimeMode,

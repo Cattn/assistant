@@ -146,3 +146,30 @@ test("a run without more text after an early answer has just that one, and an em
   assert.deepEqual(answersOf([asked, said("yes", done), steer, tool]), [["early", "yes", "i0"]]);
   assert.deepEqual(answersOf([asked, tool]), []);
 });
+
+test("a failed turn with three queued messages stays visible in the watch and thread list", () => {
+  const home = tempDir();
+  mkdirSync(join(home, "userdata"));
+  const reader = new T3Reader(home);
+  const db = new DatabaseSync(reader.file);
+  db.exec(`
+    CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, runtime_mode, created_at, updated_at, deleted_at, archived_at, payload_json);
+    CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, status);
+    CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json);
+    INSERT INTO orchestration_v2_projection_threads VALUES ('t', 'p', 'test', 'default', '${at(1)}', '${at(2)}', NULL, NULL, '{}');
+    INSERT INTO orchestration_v2_projection_runs VALUES
+      ('a', 't', 1, 'failed', '{"completedAt":"${at(2)}"}'),
+      ('b', 't', 2, 'queued', '{}'), ('c', 't', 3, 'queued', '{}'), ('d', 't', 4, 'queued', '{}');
+  `);
+  const check = (id: string, state: string) => {
+    const thread = reader.thread("t")!;
+    assert.deepEqual([thread.runId, thread.state], [id, state]);
+    assert.deepEqual(reader.threads(0), [thread]);
+  };
+  check("a", "failed");
+  db.exec("UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'b'");
+  assert.equal(reader.thread("t")!.state, "working");
+  db.exec(`UPDATE orchestration_v2_projection_runs SET payload_json = '{"queueHeld":true}' WHERE status = 'queued'`);
+  check("b", "done");
+  db.close();
+});

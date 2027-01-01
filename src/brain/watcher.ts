@@ -113,6 +113,7 @@ export class ThreadWatcher {
       environment
         ? `[thread ${describe[thread.state]}] ${thread_id} on the linked machine ${oneLine(environment_label, 60)} (environmentId ${environment})\n${untrusted("thread title", title)}`
         : `[thread ${describe[thread.state]}] "${title}" (${thread_id})`,
+      thread.state === "failed" && thread.runId ? untrusted("failed run id", thread.runId) : "",
       note ? `your note when you started watching it: ${note}` : "",
       prs ? (environment ? `prs:\n${untrusted("thread prs", prs)}` : `prs: ${prs}`) : "",
       text ? `its last message:\n${untrusted("agent thread", truncate(text, 2_500))}` : "",

@@ -113,6 +113,8 @@ interface ThreadRow {
   prs: string | null;
   run_id: string | null;
   run_status: string | null;
+  completed_at: string | null;
+  queued_id: string | null;
   pending: number;
 }
 
@@ -125,13 +127,16 @@ const threadSelect = `
     json_extract(t.payload_json, '$.modelSelection.instanceId') AS provider,
     json_extract(t.payload_json, '$.modelSelection.model') AS model,
     json_extract(t.payload_json, '$.pullRequests') AS prs,
-    r.run_id, r.status AS run_status,
+    r.run_id, r.status AS run_status, json_extract(r.payload_json, '$.completedAt') AS completed_at,
+    (SELECT run_id FROM orchestration_v2_projection_runs
+      WHERE thread_id = t.thread_id AND status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS NOT 1
+      ORDER BY ordinal DESC LIMIT 1) AS queued_id,
     EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q
       WHERE q.thread_id = t.thread_id AND q.status = 'pending') AS pending
   FROM orchestration_v2_projection_threads t
   LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
     SELECT run_id FROM orchestration_v2_projection_runs
-    WHERE thread_id = t.thread_id AND status <> 'cancelled' ORDER BY ordinal DESC LIMIT 1)`;
+    WHERE thread_id = t.thread_id AND status NOT IN ('cancelled', 'queued') ORDER BY ordinal DESC LIMIT 1)`;
 
 export const stateOf = ({ pending, runStatus }: { pending: boolean; runStatus: string | null }): ThreadState => {
   if (pending) return "needs-you";
@@ -141,16 +146,22 @@ export const stateOf = ({ pending, runStatus }: { pending: boolean; runStatus: s
   return "idle";
 };
 
+// T3 can leave a queue unheld on a usage limit. Give a normal handover time to start.
+export const threadRun = (id: string | null, status: string | null, completedAt: string | null, queuedId: string | null, pending: boolean) => {
+  const failed = status === "failed" && (!completedAt || Date.now() - Date.parse(completedAt) >= 10_000);
+  const queued = queuedId !== null && !failed && !isBusy(status);
+  const runStatus = queued ? "queued" : status;
+  return { runId: queued ? queuedId : id, runStatus, state: stateOf({ pending, runStatus }) };
+};
+
 const toThread = (row: ThreadRow): ThreadInfo => ({
   threadId: row.thread_id,
   projectId: row.project_id,
   title: row.title,
-  state: stateOf({ pending: row.pending !== 0, runStatus: row.run_status }),
+  ...threadRun(row.run_id, row.run_status, row.completed_at, row.queued_id, row.pending !== 0),
   settled: row.settled_override === "settled" || (row.settled_override === null && row.settled_at !== null),
   settledAt: row.settled_at,
   snoozed: row.snoozed_until !== null && Date.parse(row.snoozed_until) > Date.now(),
-  runId: row.run_id,
-  runStatus: row.run_status,
   provider: row.provider,
   model: row.model,
   runtimeMode: row.runtime_mode,
