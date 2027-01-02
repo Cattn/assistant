@@ -159,6 +159,7 @@ export const drawCompare = (kit: Kit, spec: Compare, space: Space): Drawn => {
   const from = left + (min < 0 ? valueW + 24 : 0);
   const plot = space.w - from - deltaW - 24 - valueW - 36;
   const at = (value: number): number => from + ((value - min) / (max - min || 1)) * plot;
+  const afterBeside = spec.data.every(([, a, b]) => b >= a || at(b) - 32 - kit.width(format(b), size, 820) >= left - 14);
   let svg = head.svg;
   const top = head.h + 20;
   spec.data.forEach(([label, a, b], index) => {
@@ -174,9 +175,8 @@ export const drawCompare = (kit: Kit, spec: Compare, space: Space): Drawn => {
     const right = b >= a;
     const [beforeX, afterX] = right ? [at(a) - 26, at(b) + 32] : [at(a) + 26, at(b) - 32];
     const roomBefore = right ? beforeX - kit.width(format(a), size - 3, 650) >= left - 14 : beforeX + kit.width(format(a), size - 3, 650) <= space.w - deltaW - 10;
-    const afterFits = right || afterX - kit.width(format(b), size, 820) >= left - 14;
     if (roomBefore) svg += text(beforeX, cy + middle(size - 3), format(a), { size: size - 3, weight: 650, fill: roles.onSurfaceVariant, anchor: right ? "end" : "start", halo: kit.ground });
-    if (afterFits) svg += text(afterX, cy + middle(size), format(b), { size, weight: 820, fill: roles.onSurface, anchor: right ? "start" : "end", halo: kit.ground });
+    if (afterBeside) svg += text(afterX, cy + middle(size), format(b), { size, weight: 820, fill: roles.onSurface, anchor: right ? "start" : "end", halo: kit.ground });
     else svg += text(at(b), cy - 26, format(b), { size: size - 2, weight: 820, fill: roles.onSurface, anchor: "middle", halo: kit.ground });
     const change = changePill(kit, 0, 0, deltas[index]!, b - a, toneFor(kit, b - a, spec.up));
     svg += changePill(kit, space.w - change.w, cy - change.h / 2, deltas[index]!, b - a, toneFor(kit, b - a, spec.up)).svg;
