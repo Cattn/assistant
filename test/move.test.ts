@@ -147,7 +147,7 @@ test("a moved thread is left out of the lists but can still be looked up", () =>
   const reader = new T3Reader(home);
   const db = new DatabaseSync(reader.file);
   db.exec(`
-    CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, runtime_mode, created_at, updated_at, deleted_at, archived_at, payload_json);
+    CREATE TABLE orchestration_v2_projection_messages (message_id, payload_json); CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, runtime_mode, created_at, updated_at, deleted_at, archived_at, payload_json);
     CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, status);
     CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json);
   `);

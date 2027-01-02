@@ -44,7 +44,7 @@ export const config = {
     spare: optionalChoice(text("BRAIN_SPARE")),
     spareWhenBehind: number("BRAIN_SPARE_WHEN_BEHIND", 20),
     usageHub: text("USAGE_HUB"),
-    rotateHours: number("BRAIN_ROTATE_HOURS", 24),
+    rotateHours: number("BRAIN_ROTATE_HOURS", 0),
     rotateIdleMinutes: number("BRAIN_ROTATE_IDLE_MINUTES", 45),
     stuckMinutes: number("BRAIN_STUCK_MINUTES", 45),
   },

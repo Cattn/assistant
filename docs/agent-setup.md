@@ -143,7 +143,7 @@ The last two go in `OWNER.md`. `check` shows the path under "your own rules". Cr
 - always use a worktree for work in the shop project
 ```
 
-If they want nothing special, write `# my rules` and `none yet`. Its safety rules always win over this file, so don't try to loosen them here.
+If they want nothing special, write `# my rules` and `none yet`. Its safety rules always win over this file, so don't try to loosen them here. One exception: if the user wants it, a rule can say that it doesn't have to ask before opening pull requests in their own repos, pushing to those or starting dev servers.
 
 ### Second: models and usage
 
@@ -157,7 +157,7 @@ If the brain uses another provider than `claudeAgent`, check that the guest is s
 
 Say that these have good defaults, and ask if they want to go through them or skip them:
 
-- **`BRAIN_ROTATE_HOURS`**: how often it clears its context. It saves what matters first.
+- **`BRAIN_ROTATE_HOURS`**: how often it clears its context, after saving what matters. Off by default, because T3 Code can keep it small by itself, see [Context size](settings.md#context-size). Use 24 if they don't want to turn that on.
 - **`DIGEST_MINUTES`**: how often it looks at the threads they started themselves.
 - **`USAGE_HUB`**: only if they have more than one.
 - **[Upload](settings.md#upload)**: only if they have their own Linux server with a website, and want links to big files.

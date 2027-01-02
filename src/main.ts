@@ -162,6 +162,7 @@ const brain = new OwnerBrain({
       "nothing to do yet. finish with NO_REPLY, messages will follow.",
     ].filter(Boolean).join("\n\n");
   },
+  memory: () => memory.context(),
   afterTurn: async () => {
     const issues = memory.lint();
     const summary = issues.join("\n");

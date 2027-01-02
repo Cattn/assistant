@@ -58,7 +58,7 @@ export const suggest = ({ month, week, settings, defaults }: SuggestInput): Sugg
   list.push({ name: "GUEST_MODEL", value: defaults.guest, why: "guests are strangers trying things out, and a stronger model is harder to trick. A smaller one uses less" });
   if (claudes.length > 1) list.push({ name: "GUEST_PER_HOUR", value: "80", why: `the default, you have ${claudes.length} Claude providers` });
   else list.push({ name: "GUEST_PER_HOUR", value: "30", why: "guest answers use the same Claude plan as you, so this keeps a busy channel from using it up. The default is 80" });
-  list.push({ name: "BRAIN_ROTATE_HOURS", value: "24", why: "the default. It saves what matters first, and a long context costs more per message" });
+  list.push({ name: "BRAIN_ROTATE_HOURS", value: "0", why: "the default, off. T3 Code can keep the context small by itself, with Compact idle threads and Auto-compact after in its settings. Without those, use 24 to clear it once a day, since a long context costs more per message" });
 
   const perDay = month?.days ? month.startedByUser / month.days : 0;
   list.push(perDay >= 10

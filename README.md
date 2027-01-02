@@ -49,7 +49,7 @@ The **main brain** is a normal T3 Code thread with full access to your computer.
 
 The **guest agent** talks to everyone else. It can't see your files, your private channels or the brain's memory.
 
-Waiting doesn't use any of your Claude usage. The brain wakes up when you write, a thread finishes, or something it watches for happens. About once a day it saves what's worth remembering to files and starts with a clear head.
+Waiting doesn't use any of your Claude usage. The brain wakes up when you write, a thread finishes, or something it watches for happens. It saves what's worth remembering to files, and gets it back whenever its context was compacted or cleared.
 
 ## Docs
 

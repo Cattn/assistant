@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -45,7 +45,7 @@ const world = () => {
   const interrupted: string[] = [];
   const posts = new Map<string, FakePost>();
   const written: { channel: string; content: string; mentions: unknown }[] = [];
-  const state = { visible: false, secretVisible: false, projects: 0, started: 0 };
+  const state = { visible: false, secretVisible: false, projects: 0, started: 0, compactedAt: null as number | null };
   let now = Date.now();
 
   const active = (id: string): Run | undefined => runs.find((run) => run.thread === id && run.status === "running");
@@ -78,6 +78,7 @@ const world = () => {
     thread: (id: string) => threads.get(id) ?? null,
     threads: () => [...threads.values()],
     activeRun: (id: string) => active(id)?.id ?? null,
+    compacting: () => false, compactedAt: () => state.compactedAt,
     runForMessage: () => null, whereSentRunWent: () => null, groupOf: () => [], usageLimit: () => null, runAfter: () => null,
     runStatus: (id: string) => runs.find((run) => run.id === id)?.status ?? null,
     messageOf: (id: string) => id,
@@ -266,6 +267,26 @@ test("the job, its rules and the answer stay in the post, and nobody is pinged",
   assert.deepEqual(w.written.map((entry) => [entry.channel, entry.mentions]), [[id, null]]);
   assert.equal(w.store.history(leadPlace(id), 10).at(-1)!.sender, "lead");
   assert.equal(w.app.mainInbox.length, 0);
+});
+
+test("a lead gets its job, rules and notes again once after t3 compacted it", async () => {
+  const w = world();
+  const id = w.post("job", "build the thing");
+  const lead = await w.boot(id);
+  w.finish(lead, "on it");
+  await w.tick();
+  mkdirSync(join(w.folder, "notes"), { recursive: true });
+  writeFileSync(join(w.folder, "notes", `${id}.md`), "picked the blue one");
+  w.state.compactedAt = Date.now() + 1_000;
+  for (const text of ["how's it going", "and now"]) {
+    w.write(id, text);
+    await w.tick();
+    w.finish(lead, "fine");
+    await w.tick();
+  }
+  const [first, second] = w.sent.slice(-2).map((entry) => entry.text);
+  for (const part of [/the job is called "job"/, /OWNER RULES/, /picked the blue one/, /how's it going/]) assert.match(first!, part);
+  assert.doesNotMatch(second!, /OWNER RULES|picked the blue one/);
 });
 
 test("two leads run at the same time, and each only hears and answers its own post", async () => {
@@ -620,7 +641,7 @@ test("who started a thread is read from t3, through every step but not through f
   mkdirSync(join(home, "userdata"));
   const reader = new T3Reader(home);
   const db = new DatabaseSync(reader.file);
-  db.exec(`CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, runtime_mode, created_at, updated_at, deleted_at, archived_at, payload_json);
+  db.exec(`CREATE TABLE orchestration_v2_projection_messages (message_id, payload_json); CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, runtime_mode, created_at, updated_at, deleted_at, archived_at, payload_json);
     CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json);
     CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, status);`);
   const add = (id: string, payload: object): void => void db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'p', ?, 'full-access', ?, '', NULL, NULL, ?)").run(id, id, id, JSON.stringify(payload));

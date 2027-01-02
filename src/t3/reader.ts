@@ -5,6 +5,12 @@ import type { Handoff } from "./linked.ts";
 
 export type ThreadState = "working" | "needs-you" | "done" | "failed" | "idle";
 
+export interface LastWork {
+  runId: string | null;
+  runStatus: string | null;
+  state: ThreadState;
+}
+
 export interface ThreadInfo {
   threadId: string;
   projectId: string;
@@ -25,6 +31,7 @@ export interface ThreadInfo {
   prs: { url: string; state: string }[];
   handoff?: Handoff;
   launchedFrom?: string;
+  beforeCompact?: LastWork;
 }
 
 export interface Answer {
@@ -120,8 +127,14 @@ interface ThreadRow {
   run_status: string | null;
   completed_at: string | null;
   queued_id: string | null;
+  queued_compact: number;
+  worked_id: string | null;
+  worked_status: string | null;
   pending: number;
 }
+
+const isCompactRun = (run: string): string => `coalesce((SELECT lower(trim(json_extract(m.payload_json, '$.text'), char(9, 10, 13, 32))) = '/compact'
+  FROM orchestration_v2_projection_messages m WHERE m.message_id = json_extract(${run}.payload_json, '$.userMessageId')), 0)`;
 
 const threadSelect = `
   SELECT t.thread_id, t.project_id, t.title, t.runtime_mode, t.created_at, t.updated_at,
@@ -138,12 +151,19 @@ const threadSelect = `
     (SELECT run_id FROM orchestration_v2_projection_runs
       WHERE thread_id = t.thread_id AND status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS NOT 1
       ORDER BY ordinal DESC LIMIT 1) AS queued_id,
+    coalesce((SELECT ${isCompactRun("qc")} FROM orchestration_v2_projection_runs qc
+      WHERE qc.thread_id = t.thread_id AND qc.status = 'queued' AND json_extract(qc.payload_json, '$.queueHeld') IS NOT 1
+      ORDER BY qc.ordinal DESC LIMIT 1), 0) AS queued_compact,
+    w.run_id AS worked_id, w.status AS worked_status,
     EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q
       WHERE q.thread_id = t.thread_id AND q.status = 'pending') AS pending
   FROM orchestration_v2_projection_threads t
   LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
     SELECT run_id FROM orchestration_v2_projection_runs
-    WHERE thread_id = t.thread_id AND status NOT IN ('cancelled', 'queued') ORDER BY ordinal DESC LIMIT 1)`;
+    WHERE thread_id = t.thread_id AND status NOT IN ('cancelled', 'queued') ORDER BY ordinal DESC LIMIT 1)
+  LEFT JOIN orchestration_v2_projection_runs w ON w.run_id = (
+    SELECT wr.run_id FROM orchestration_v2_projection_runs wr
+    WHERE wr.thread_id = t.thread_id AND wr.status NOT IN ('cancelled', 'queued') AND NOT ${isCompactRun("wr")} ORDER BY wr.ordinal DESC LIMIT 1)`;
 
 export const stateOf = ({ pending, runStatus }: { pending: boolean; runStatus: string | null }): ThreadState => {
   if (pending) return "needs-you";
@@ -161,11 +181,19 @@ export const threadRun = (id: string | null, status: string | null, completedAt:
   return { runId: queued ? queuedId : id, runStatus, state: stateOf({ pending, runStatus }) };
 };
 
-const toThread = (row: ThreadRow): ThreadInfo => ({
+export const lastWork = (id: string | null, status: string | null, pending: boolean): LastWork => ({ runId: id, runStatus: status, state: stateOf({ pending, runStatus: status }) });
+
+const toThread = (row: ThreadRow): ThreadInfo => {
+  const pending = row.pending !== 0;
+  const run = threadRun(row.run_id, row.run_status, row.completed_at, row.queued_id, pending);
+  const compact = run.runId !== null && (run.runId === row.queued_id ? row.queued_compact !== 0 : run.runId !== row.worked_id);
+  return { ...threadOf(row), ...run, ...(compact ? { beforeCompact: lastWork(row.worked_id, row.worked_status, pending) } : {}) };
+};
+
+const threadOf = (row: ThreadRow): Omit<ThreadInfo, "runId" | "runStatus" | "state"> => ({
   threadId: row.thread_id,
   projectId: row.project_id,
   title: row.title,
-  ...threadRun(row.run_id, row.run_status, row.completed_at, row.queued_id, row.pending !== 0),
   settled: row.settled_override === "settled" || (row.settled_override === null && row.settled_at !== null),
   settledAt: row.settled_at,
   snoozed: row.snoozed_until !== null && Date.parse(row.snoozed_until) > Date.now(),
@@ -326,6 +354,22 @@ export class T3Reader {
       const row = db.prepare(`SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ?
         AND status IN ('preparing', 'starting', 'running', 'waiting') ORDER BY ordinal DESC LIMIT 1`).get(threadId);
       return (row?.run_id as string | undefined) ?? null;
+    });
+  }
+
+  compacting(threadId: string): boolean {
+    return this.read((db) => db.prepare(`SELECT 1 FROM orchestration_v2_projection_runs r
+      WHERE r.thread_id = ? AND ${isCompactRun("r")} AND (r.status IN ('preparing', 'starting', 'running', 'waiting')
+        OR (r.status = 'queued' AND json_extract(r.payload_json, '$.queueHeld') IS NOT 1 AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs o
+          WHERE o.thread_id = r.thread_id AND o.status IN ('preparing', 'starting', 'running', 'waiting')))) LIMIT 1`).get(threadId) !== undefined);
+  }
+
+  compactedAt(threadId: string): number | null {
+    return this.read((db) => {
+      const row = db.prepare(`SELECT max(coalesce(json_extract(payload_json, '$.completedAt'), updated_at)) AS at FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ? AND type = 'compaction' AND status = 'completed'`).get(threadId);
+      const at = Date.parse(String(row?.at));
+      return Number.isFinite(at) ? at : null;
     });
   }
 

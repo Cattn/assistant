@@ -20,10 +20,21 @@ You can edit the file, or run `node scripts/setup.ts set NAME VALUE`. `npm run s
 | `BRAIN_SPARE` | | a second model for when usage runs low |
 | `BRAIN_SPARE_WHEN_BEHIND` | 20 | how far Codex has to be behind pace to switch |
 | `USAGE_HUB` | the first one | ID of the [usage hub](#usage-hub) |
-| `BRAIN_ROTATE_HOURS` | 24 | how often its context is cleared, 0 for never |
+| `BRAIN_ROTATE_HOURS` | 0 | how often its context is cleared, 0 for never, see [Context size](#context-size) |
 | `BRAIN_ROTATE_IDLE_MINUTES` | 45 | how long the thread has to be quiet before that |
 | `BRAIN_STUCK_MINUTES` | 45 | when a turn counts as [stuck](#stuck-turns), 0 for never |
 | `DIGEST_MINUTES` | 30 | how often threads you started are summed up for it, 0 for never |
+
+### Context size
+
+A long context costs more with every message. T3 Code can keep it small, in its own settings. They're set for all threads, not just the brain:
+
+- **Compact idle threads**, set to **Before the cache expires**: sums up a quiet Claude thread over 200k tokens while that's still cheap.
+- **Auto-compact after**, on the Claude provider: sums it up in the middle of work once it gets that long.
+
+After either one, the brain gets its goals, preferences and recent journal again with the next message. Messages sent while T3 compacts wait until it's done.
+
+If you don't use those, set `BRAIN_ROTATE_HOURS` to 24. Then it saves what matters and clears its context once a day, when it's quiet.
 
 ## The guest agent
 
@@ -87,7 +98,7 @@ Only with `BRAIN_SPARE` set, Claude as the default and Codex as the spare. It ta
 
 Pace is how much of the week has passed minus how much is used, averaged over the accounts.
 
-It's checked every 10 minutes. A switch changes the model on the same thread and keeps the conversation. It waits until you've been quiet for 10 minutes, unless the current accounts are maxed out. If you pick some other model for the thread in T3 Code, it leaves that alone until the next daily refresh. Without data, or with data over 3 hours old, it uses the default.
+It's checked every 10 minutes. A switch changes the model on the same thread and keeps the conversation. It waits until you've been quiet for 10 minutes, unless the current accounts are maxed out. If you pick some other model for the thread in T3 Code, it leaves that alone until the next `/fresh` or timed clear. Without data, or with data over 3 hours old, it uses the default.
 
 ## Stuck turns
 

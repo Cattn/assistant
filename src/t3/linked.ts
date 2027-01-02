@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { threadRun, type ThreadInfo } from "./reader.ts";
+import { lastWork, threadRun, type ThreadInfo } from "./reader.ts";
 
 export interface LinkedEnvironment {
   environmentId: string;
@@ -59,11 +59,15 @@ export const toLinkedThread = ({ thread, runs, runtimeRequests, messages }: Thre
   const latest = runs.filter((entry) => entry.status !== "cancelled").sort((a, b) => b.ordinal - a.ordinal);
   const run = latest.find((entry) => entry.status !== "queued");
   const queued = latest.find((entry) => entry.status === "queued" && !entry.queueHeld);
-  const current = threadRun(run?.id ?? null, run?.status ?? null, run?.completedAt ?? null, queued?.id ?? null,
-    runtimeRequests.some((request) => request.status === "pending"));
+  const pending = runtimeRequests.some((request) => request.status === "pending");
+  const isCompact = (id: string | null): boolean => id !== null && messages.some((message) => message.runId === id && message.role === "user" && message.text.trim().toLowerCase() === "/compact");
+  const current = threadRun(run?.id ?? null, run?.status ?? null, run?.completedAt ?? null, queued?.id ?? null, pending);
+  const worked = latest.find((entry) => entry.status !== "queued" && !isCompact(entry.id));
+  const beforeCompact = isCompact(current.runId) ? lastWork(worked?.id ?? null, worked?.status ?? null, pending) : undefined;
+  const shownRun = (beforeCompact ?? current).runId;
   const override = thread.settledOverride ?? null;
   const settledAt = thread.settledAt ?? null;
-  const last = messages.filter((message) => current.runId && message.runId === current.runId && message.role === "assistant" && !message.streaming)
+  const last = messages.filter((message) => shownRun && message.runId === shownRun && message.role === "assistant" && !message.streaming)
     .reduce<ThreadSnapshot["messages"][number] | null>((latest, message) => (latest && Date.parse(latest.createdAt) > Date.parse(message.createdAt) ? latest : message), null);
   return {
     thread: {
@@ -71,6 +75,7 @@ export const toLinkedThread = ({ thread, runs, runtimeRequests, messages }: Thre
       projectId: thread.projectId,
       title: thread.title,
       ...current,
+      ...(beforeCompact ? { beforeCompact } : {}),
       settled: override === "settled" || (override === null && settledAt !== null),
       settledAt,
       snoozed: Boolean(thread.snoozedUntil && Date.parse(thread.snoozedUntil) > Date.now()),

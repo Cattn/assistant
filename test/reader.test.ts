@@ -90,6 +90,42 @@ test("a group is read with every thread in it, icon included, the asked one firs
   assert.deepEqual(reader.groupOf("plain"), []);
 });
 
+test("a compact turn is seen while it's queued or running, and compactions wherever they happened", () => {
+  const home = tempDir();
+  mkdirSync(join(home, "userdata"));
+  const reader = new T3Reader(home);
+  const db = new DatabaseSync(reader.file);
+  db.exec(`
+    CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, status, payload_json);
+    CREATE TABLE orchestration_v2_projection_messages (message_id, payload_json);
+    CREATE TABLE orchestration_v2_projection_turn_items (thread_id, type, status, updated_at, payload_json);
+    INSERT INTO orchestration_v2_projection_messages VALUES ('m1', '{"text":"what does /compact do"}'), ('m2', '{"text":" /Compact "}');
+    INSERT INTO orchestration_v2_projection_runs VALUES ('r1', 't', 'running', '{"userMessageId":"m1"}'), ('r2', 't', 'completed', '{"userMessageId":"m2"}');
+  `);
+  assert.equal(reader.compacting("t"), false);
+  db.exec("UPDATE orchestration_v2_projection_runs SET status = 'queued' WHERE run_id = 'r2'; UPDATE orchestration_v2_projection_runs SET status = 'failed' WHERE run_id = 'r1'");
+  assert.equal(reader.compacting("t"), false);
+  db.exec("UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE run_id = 'r1'");
+  for (const status of ["queued", "preparing", "starting", "running", "waiting"]) {
+    db.prepare("UPDATE orchestration_v2_projection_runs SET status = ? WHERE run_id = 'r2'").run(status);
+    assert.equal(reader.compacting("t"), true);
+    assert.equal(reader.compacting("other"), false);
+  }
+  db.exec(`UPDATE orchestration_v2_projection_runs SET status = 'queued', payload_json = '{"userMessageId":"m2","queueHeld":true}' WHERE run_id = 'r2'`);
+  assert.equal(reader.compacting("t"), false);
+
+  const add = (thread: string, type: string, status: string, minute: number): void =>
+    void db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?)").run(thread, type, status, at(50), JSON.stringify({ completedAt: at(minute) }));
+  assert.equal(reader.compactedAt("t"), null);
+  add("t", "compaction", "completed", 5);
+  add("t", "compaction", "completed", 9);
+  add("t", "compaction", "interrupted", 20);
+  add("t", "command_execution", "completed", 30);
+  add("other", "compaction", "completed", 40);
+  assert.equal(reader.compactedAt("t"), Date.parse(at(9)));
+  db.close();
+});
+
 interface Item {
   type: string;
   text?: string;
@@ -156,6 +192,7 @@ test("a failed turn with three queued messages stays visible in the watch and th
     CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, runtime_mode, created_at, updated_at, deleted_at, archived_at, payload_json);
     CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, status);
     CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json);
+    CREATE TABLE orchestration_v2_projection_messages (message_id, payload_json);
     INSERT INTO orchestration_v2_projection_threads VALUES ('t', 'p', 'test', 'default', '${at(1)}', '${at(2)}', NULL, NULL, '{}');
     INSERT INTO orchestration_v2_projection_runs VALUES
       ('a', 't', 1, 'failed', '{"completedAt":"${at(2)}"}'),

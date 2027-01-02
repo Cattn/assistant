@@ -26,6 +26,8 @@ export interface WatcherDeps {
   emit(target: Place, body: string): void;
 }
 
+const withoutCompact = (thread: ThreadInfo): ThreadInfo => ({ ...thread, ...thread.beforeCompact });
+
 const describe: Record<string, string> = {
   done: "finished",
   failed: "failed",
@@ -74,7 +76,7 @@ export class ThreadWatcher {
     const back = handoff && arrivedId(watch.environment, watch.thread_id, handoff);
     if (back && this.deps.reader.thread(back)) return this.deps.store.moveWatch(watch.thread_id, back, null);
     if (handoff?.state === "pending" || handoff?.state === "departing") return;
-    if (result) this.changed(watch, result.thread, () => result.finalText);
+    if (result) this.changed(watch, withoutCompact(result.thread), () => result.finalText);
     else this.deps.store.unwatch(watch.thread_id);
   }
 
@@ -95,11 +97,12 @@ export class ThreadWatcher {
   private checkWatched(): void {
     for (const watch of this.deps.store.watches()) {
       if (watch.environment) continue;
-      const thread = this.deps.reader.thread(watch.thread_id);
-      if (!thread) {
+      const found = this.deps.reader.thread(watch.thread_id);
+      if (!found) {
         this.deps.store.unwatch(watch.thread_id);
         continue;
       }
+      const thread = withoutCompact(found);
       const { handoff } = thread;
       if (handoff?.state === "departed" && handoff.threadId) this.deps.store.moveWatch(watch.thread_id, handoff.threadId, handoff);
       if (handoff && handoff.state !== "failed") continue;
@@ -132,7 +135,7 @@ export class ThreadWatcher {
 
   private checkOthers(now: number): void {
     const watched = new Set(this.deps.store.watches().map((watch) => watch.thread_id));
-    for (const thread of this.deps.reader.threads(now - day)) {
+    for (const thread of this.deps.reader.threads(now - day).map(withoutCompact)) {
       if (thread.threadId === this.deps.brainThread() || this.deps.isLead?.(thread.threadId) || watched.has(thread.threadId)) continue;
       const key = `${thread.runId}:${thread.state}`;
       const previous = this.seen.get(thread.threadId);

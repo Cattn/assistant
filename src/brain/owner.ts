@@ -21,6 +21,7 @@ const steerGrace = 60_000;
 const modelCheckEvery = 10 * 60_000;
 const modelSwitchIdle = 10 * 60_000;
 const resumeGrace = 10 * 60_000;
+const compactPatience = 5 * 60_000;
 const wrapUp = [
   "[housekeeping] this thread's context is about to be cleared.",
   "save anything you'd need afterwards that isn't already in memory/ (follow the memory rules in AGENTS.md), then finish with NO_REPLY.",
@@ -33,6 +34,8 @@ const cutNote = (minutes: number): string => [
 ].join("\n");
 const leftNote = "(added by code: the bot's own watchdog stopped your last turn because it got stuck twice in a row. that wasn't the owner. they've been told, so leave that job alone unless they ask for it again.)";
 
+const compactedNote = "(added by code: this session was compacted, so here's your memory again as it is now. what came in follows after it.)";
+
 const failedNote = {
   hidden: "that turn died on me (t3 marked it failed). the thread in t3 has the error, say it again and i'll retry",
   public: "something went wrong on my end, so that one didn't work. say it again and i'll retry",
@@ -41,6 +44,16 @@ const downNote = {
   hidden: "can't reach t3 code right now, is it open? i've got your message and i'll pick it up when it's back",
   public: "can't answer right now. i've got your message and i'll get to it when i can",
 };
+
+const compactingNote = {
+  hidden: "t3 has been compacting my thread for a while, so i'm holding what came in until it's done. if it looks stuck, stop it in t3",
+  public: "this is taking longer than usual. i've got your message and i'll get to it when i can",
+};
+
+interface GivenMemory {
+  sent: string;
+  at: number;
+}
 
 interface Limited {
   runId: string;
@@ -71,10 +84,11 @@ export interface OwnerBrainDeps {
   identity?: Identity;
   store: BrainStore;
   chat: Pick<Chat, "send" | "typing">;
-  reader: Pick<T3Reader, "projects" | "thread" | "activeRun" | "runForMessage" | "whereSentRunWent" | "runStatus" | "answers" | "messageOf" | "usageLimit" | "runAfter" | "activity" | "groupOf">;
+  reader: Pick<T3Reader, "projects" | "thread" | "activeRun" | "runForMessage" | "whereSentRunWent" | "runStatus" | "answers" | "messageOf" | "usageLimit" | "runAfter" | "activity" | "groupOf" | "compacting" | "compactedAt">;
   control: Pick<T3Control, "send" | "sendFresh" | "start" | "addProject" | "steer" | "setModel" | "setFullAccess" | "keepOpen" | "interrupt" | "forceStop" | "rename" | "renameGroup">;
   pickModel: (current: ModelPick["use"]) => Promise<ModelPick>;
   bootstrap: () => string;
+  memory: () => string;
   afterTurn: (completed: boolean) => Promise<void>;
   log: (message: string) => void;
 }
@@ -95,6 +109,7 @@ export class OwnerBrain {
   private lastTyping = 0;
   private warnedDown = false;
   private modelCheckedAt = 0;
+  private heldSince: number | null = null;
   private readonly sending = new Set<number>();
   private readonly ownerTypedAt = new Map<Place, number>();
 
@@ -271,7 +286,14 @@ export class OwnerBrain {
     const cut = this.watchdog.ended(turn.run_id) && status !== "completed";
     const limit = status === "failed" ? this.deps.reader.usageLimit(turn.run_id) : null;
     if (limit) return this.waitForUsage(turn, limit.resetsAt);
-    if (status === "completed") this.deps.store.set("brain.limitTold", null);
+    if (status === "completed") {
+      this.deps.store.set("brain.limitTold", null);
+      const given = this.givenMemory();
+      if (given?.run === turn.run_id) {
+        this.deps.store.set("brain.memoryAt", String(given.at));
+        this.deps.store.set("brain.memoryGiven", null);
+      }
+    }
     if (cut) await this.recover(turn);
     else if (turn.target !== "none") {
       if (status === "completed" && last) await this.post(turn.target, last);
@@ -344,9 +366,11 @@ export class OwnerBrain {
   private async flush(now: number): Promise<void> {
     const pending = this.deps.store.pendingInbox();
     const first = pending[0];
-    if (!first) return;
+    if (!first) return this.releaseHeld();
     const settled = pending.filter((item) => item.target === first.target);
     if (this.stillComing(settled, now)) return;
+    if (this.threadId && this.deps.reader.compacting(this.threadId)) return this.holdForCompact(pending, now);
+    this.releaseHeld();
 
     const threadId = await this.ensureThread();
     const active = this.deps.reader.activeRun(threadId);
@@ -362,12 +386,14 @@ export class OwnerBrain {
     const ids = settled.map((item) => item.id);
     const batch = this.deps.store.pendingInbox().filter((item) => ids.includes(item.id));
     if (!batch.length) return;
+    const again = this.memoryAgain(threadId);
     for (const id of ids) this.sending.add(id);
     let receipt: SendReceipt;
     try {
       const left = this.deps.store.get("brain.left") ? `${leftNote}\n\n` : "";
-      receipt = await this.deps.control.send(threadId, left + this.compose(batch, first.target));
+      receipt = await this.deps.control.send(threadId, left + again.text + this.compose(batch, first.target));
       this.deps.store.markDelivered(batch.map((item) => item.id));
+      if (again.text) this.deps.store.set("brain.memoryGiven", JSON.stringify({ sent: receipt.runId, at: again.at } satisfies GivenMemory));
       this.deps.store.set("brain.left", null);
     } finally {
       this.sending.clear();
@@ -390,6 +416,42 @@ export class OwnerBrain {
     if (batch.some((item) => item.source?.type === "retry")) this.retrying = [receipt.runId, runId];
     this.deps.store.addTurn({ run_id: runId, thread_id: threadId, target: first.target, reply_to: replyTo ?? activeTurn?.reply_to ?? null });
     this.answers.sent(runId, receipt.runId, replyTo);
+  }
+
+  private releaseHeld(): void {
+    this.heldSince = null;
+    if (this.deps.store.get("brain.compactTold")) this.deps.store.set("brain.compactTold", null);
+  }
+
+  private async holdForCompact(pending: InboxItem[], now: number): Promise<void> {
+    this.heldSince ??= now;
+    if (now - this.heldSince < compactPatience || this.deps.store.get("brain.compactTold")) return;
+    this.deps.store.set("brain.compactTold", "1");
+    this.deps.log(`${pending.length} waiting for over ${Math.round(compactPatience / 60_000)}m, because T3 is still compacting the thread`);
+    const waiting = pending.find((item) => item.kind === "message" && item.target !== "none");
+    const channel = waiting ? waiting.target as Place : this.deps.identity?.place ?? "private";
+    await this.deps.chat
+      .send(channel, { text: compactingNote[channel === "public" ? "public" : "hidden"], replyTo: waiting?.reply_to ?? null })
+      .catch((error) => this.deps.log(`Couldn't post about the long compaction: ${errorText(error)}`));
+  }
+
+  private givenMemory(): (GivenMemory & { run: string }) | null {
+    const given = JSON.parse(this.deps.store.get("brain.memoryGiven") ?? "null") as GivenMemory | null;
+    return given && { ...given, run: this.deps.reader.whereSentRunWent(given.sent) ?? given.sent };
+  }
+
+  private memoryAgain(threadId: string): { text: string; at: number } {
+    const at = this.deps.reader.compactedAt(threadId) ?? 0;
+    const known = Math.max(Number(this.deps.store.get("brain.startedAt")), Number(this.deps.store.get("brain.memoryAt")));
+    if (at <= known) return { text: "", at };
+    const given = this.givenMemory();
+    if (given && given.at >= at && isBusy(this.deps.reader.runStatus(given.run))) return { text: "", at };
+    try {
+      return { text: `${compactedNote}\n\n${this.deps.memory()}\n\n`, at };
+    } catch (error) {
+      this.deps.log(`Couldn't read memory after a compaction: ${errorText(error)}`);
+      return { text: "", at };
+    }
   }
 
   private compose(batch: InboxItem[], target: Target): string {

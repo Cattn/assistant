@@ -2,7 +2,7 @@
 
 ## T3 Code versions
 
-Tested with T3 Code `0.1.19-nightly.20261230.7032`.
+Tested with T3 Code `0.1.19-nightly.20270101.7146`.
 
 The bot reads T3 Code's internal database (read-only) and uses internal calls that aren't meant for others, so any T3 Code update can break it. When the running version or the database layout is different, `data/assistant.log` says so. A different version often still works.
 

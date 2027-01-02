@@ -7,7 +7,7 @@ import { localDate } from "../src/lib/time.ts";
 import type { Answer, ThreadGroup } from "../src/t3/reader.ts";
 import { FakeChat, thread } from "./helpers.ts";
 
-const setup = ({ spare = true } = {}) => {
+const setup = ({ spare = true, rotateHours = 0 } = {}) => {
   const store = new Store(":memory:");
   const chat = new FakeChat();
   const runs = new Map<string, string>();
@@ -30,6 +30,7 @@ const setup = ({ spare = true } = {}) => {
   let pick: Pick = { use: "default", urgent: false, reason: "" };
   const limits = new Map<string, number | null>();
   const after = new Map<string, { runId: string; continues: boolean }>();
+  const compaction = { running: false, at: null as number | null, memory: "goals" as string | null };
   const quiet = { at: 1, usageBackAt: null as number | null, broken: false };
   const reader = {
     activity: () => {
@@ -37,6 +38,8 @@ const setup = ({ spare = true } = {}) => {
       return { at: quiet.at, usageBackAt: quiet.usageBackAt };
     },
     groupOf: () => titles.group,
+    compacting: () => compaction.running,
+    compactedAt: () => compaction.at,
     projects: () => (hasProject ? [{ id: "p", title: "Assistant", root: "C:\\home\\" }] : []),
     runForMessage: () => active,
     thread: (id: string) => thread({ threadId: id, title: titles.title, ...model, state: active ? "working" : "done", updatedAt: new Date(0).toISOString() }),
@@ -111,9 +114,13 @@ const setup = ({ spare = true } = {}) => {
       return "m";
     },
   };
+  const readMemory = () => {
+    if (compaction.memory === null) throw new Error("no goals.md");
+    return `<memory>${compaction.memory}</memory>`;
+  };
   const create = () => new OwnerBrain({
-    config: { homeDir: "c:/home", brain: { default: { provider: "a", model: "opus", options: [] }, spare: spare ? { provider: "b", model: "astra", options: [] } : null, spareWhenBehind: 20, usageHub: undefined, rotateHours: 24, rotateIdleMinutes: 45, stuckMinutes: 45 } },
-    store, chat, reader, control, pickModel: async () => pick, bootstrap: () => "boot", afterTurn: async () => undefined, log: (line) => logs.push(line),
+    config: { homeDir: "c:/home", brain: { default: { provider: "a", model: "opus", options: [] }, spare: spare ? { provider: "b", model: "astra", options: [] } : null, spareWhenBehind: 20, usageHub: undefined, rotateHours, rotateIdleMinutes: 45, stuckMinutes: 45 } },
+    store, chat, reader, control, pickModel: async () => pick, bootstrap: () => "boot", memory: readMemory, afterTurn: async () => undefined, log: (line) => logs.push(line),
   });
   let brain = create();
   const complete = (text: string, status = "completed") => {
@@ -159,7 +166,17 @@ const setup = ({ spare = true } = {}) => {
   const hears = (...runIds: string[]) => lastHeard.set(active!, runIds.map((run) => `heard:${run}`));
   const sentRuns = () => [...runs.keys()].filter((id) => id.startsWith("run"));
   const restart = () => (brain = create());
-  return { access, answer, hears, sentRuns, restart, titles, logs, quiet, stop, pass, hooks, limit, resume, now: () => clock, rerun, setLateSteer: (value: boolean) => (lateSteer = value), store, chat, get brain() { return brain; }, calls, complete, tick, boot, setDown: (value: boolean) => (down = value), active: () => active, setModel: (provider: string, name: string) => (model = { provider, model: name }), setPick: (use: Pick["use"]) => (pick = { use, urgent: false, reason: "" }) };
+  const compact = (running: boolean) => {
+    if (running) {
+      active = `compact${next++}`;
+      runs.set(active, "running");
+    } else {
+      complete("Compacted");
+      compaction.at = Math.max(Date.now(), compaction.at ?? 0) + 1_000;
+    }
+    compaction.running = running;
+  };
+  return { compact, compaction, access, answer, hears, sentRuns, restart, titles, logs, quiet, stop, pass, hooks, limit, resume, now: () => clock, rerun, setLateSteer: (value: boolean) => (lateSteer = value), store, chat, get brain() { return brain; }, calls, complete, tick, boot, setDown: (value: boolean) => (down = value), active: () => active, setModel: (provider: string, name: string) => (model = { provider, model: name }), setPick: (use: Pick["use"]) => (pick = { use, urgent: false, reason: "" }) };
 };
 
 test("first message starts a full access session and waits for it before delivering", async () => {
@@ -375,8 +392,211 @@ test("fresh saves memory, then clears context in the same thread", async () => {
   assert.equal(s.chat.sent.length, 0);
 });
 
-test("idle sessions rotate after a day", async () => {
+const withMemory = (calls: string[]): string[] => calls.filter((call) => call.includes("<memory>"));
+
+test("a message that arrives while t3 compacts waits, and is then answered where it belongs", async () => {
   const s = setup();
+  await s.boot();
+  s.compact(true);
+  s.brain.enqueue("event", "none", "a thread finished");
+  s.brain.enqueue("message", "secret", "you there?", "m1");
+  await s.pass(3);
+  assert.deepEqual(s.calls, []);
+  s.restart();
+  await s.tick();
+  assert.deepEqual(s.calls, []);
+  s.compact(false);
+  await s.tick();
+  assert.equal(s.calls.length, 1);
+  assert.match(s.calls.join(), /<memory>goals<\/memory>\n\na thread finished$/);
+  s.complete("NO_REPLY");
+  await s.tick();
+  assert.equal(s.calls.at(-1), `send:you there?\n\n(this is the secret channel, only they can see it. your final message gets posted there)`);
+  s.complete("yep");
+  await s.tick();
+  assert.deepEqual(s.chat.sent.map((entry) => [entry.channel, entry.message.text, entry.message.replyTo]), [["secret", "yep", "m1"]]);
+});
+
+test("t3's own compact turn is never posted, stopped as stuck or followed by a turn of its own", async () => {
+  const s = setup();
+  await s.boot();
+  s.compact(true);
+  await s.pass(60);
+  s.compact(false);
+  await s.pass(60);
+  assert.deepEqual(s.calls, []);
+  assert.deepEqual(s.chat.sent, []);
+  assert.deepEqual(s.store.turns(), []);
+});
+
+test("memory is given again exactly once after each compaction, also across a restart", async () => {
+  const s = setup();
+  await s.boot();
+  const say = async (text: string) => {
+    s.brain.enqueue("message", "private", text, "m");
+    await s.tick();
+    s.complete("ok");
+    await s.tick();
+  };
+  await say("before");
+  assert.equal(withMemory(s.calls).length, 0);
+  s.compact(true);
+  s.compact(false);
+  await say("one");
+  s.restart();
+  await say("two");
+  assert.deepEqual(withMemory(s.calls).map((call) => call.endsWith("one")), [true]);
+  s.compact(true);
+  s.compact(false);
+  await say("three");
+  await say("four");
+  assert.deepEqual(withMemory(s.calls).map((call) => call.split("\n").at(-1)), ["one", "three"]);
+});
+
+test("a compaction inside a normal turn gives memory with the next message, steered or not", async () => {
+  for (const running of [true, false]) {
+    const s = setup();
+    await s.boot();
+    s.brain.enqueue("message", "private", "a long job", "m1");
+    await s.tick();
+    s.compaction.at = Date.now() + 1_000;
+    if (!running) {
+      s.complete("done");
+      await s.tick();
+    }
+    s.brain.enqueue("message", "private", "and this", "m2");
+    await s.tick();
+    assert.equal(s.calls.some((call) => call.startsWith("steer:")), running);
+    s.complete("all done");
+    await s.tick();
+    s.brain.enqueue("message", "private", "thanks", "m3");
+    await s.tick();
+    assert.deepEqual(withMemory(s.calls).map((call) => call.split("\n").at(-1)), ["and this"]);
+  }
+});
+
+test("memory that didn't go out is still owed", async () => {
+  const s = setup();
+  await s.boot();
+  s.compaction.at = Date.now() + 1_000;
+  s.setDown(true);
+  s.brain.enqueue("message", "private", "hello", "m1");
+  await s.tick();
+  s.setDown(false);
+  s.compaction.memory = null;
+  await s.tick(200_000);
+  assert.deepEqual(s.calls, ["send:hello"]);
+  s.complete("hi");
+  await s.tick();
+  s.compaction.memory = "goals";
+  s.brain.enqueue("message", "private", "again", "m2");
+  await s.tick();
+  assert.equal(withMemory(s.calls).length, 1);
+});
+
+for (const status of ["failed", "interrupted", "cancelled"]) test(`memory in a turn that ends ${status} is given again until one completes`, async () => {
+  const s = setup();
+  await s.boot();
+  s.compaction.at = Date.now() + 1_000;
+  const say = async (text: string, ends: string) => {
+    s.brain.enqueue("message", "private", text, "m");
+    await s.tick();
+    s.complete("ok", ends);
+    await s.tick();
+  };
+  await say("one", status);
+  s.restart();
+  await say("two", "completed");
+  await say("three", "completed");
+  assert.deepEqual(withMemory(s.calls).map((call) => call.split("\n").at(-1)), ["one", "two"]);
+});
+
+test("memory in a steered message that missed its turn only counts once its own turn completes", async () => {
+  const s = setup();
+  await s.boot();
+  s.setLateSteer(true);
+  s.brain.enqueue("message", "private", "a long job", "m1");
+  await s.tick();
+  s.compaction.at = Date.now() + 1_000;
+  s.brain.enqueue("message", "private", "and this", "m2");
+  await s.tick();
+  const queued = s.calls.find((call) => call.startsWith("steer:"))!.slice("steer:".length).split(">")[0]!;
+  s.complete("job done");
+  await s.tick(1_000);
+  assert.equal(s.store.get("brain.memoryAt"), null);
+  s.rerun(queued);
+  await s.tick(1_000);
+  s.complete("this too");
+  await s.tick(1_000);
+  assert.equal(s.store.get("brain.memoryAt"), String(s.compaction.at));
+});
+
+test("a message held by a long compaction is logged and said once, where it was sent", async () => {
+  const s = setup();
+  await s.boot();
+  s.compact(true);
+  await s.pass(20);
+  s.brain.enqueue("event", "none", "a thread finished");
+  s.brain.enqueue("message", "secret", "you there?", "m1");
+  await s.pass(4);
+  assert.equal(s.chat.sent.length, 0);
+  await s.pass(20);
+  s.restart();
+  await s.pass(20);
+  assert.deepEqual(s.chat.sent.map((entry) => [entry.channel, entry.message.replyTo]), [["secret", "m1"]]);
+  assert.match(s.chat.sent[0]!.message.text!, /compacting/);
+  assert.equal(s.logs.filter((line) => line.includes("still compacting")).length, 1);
+  s.compact(false);
+  await s.tick();
+  assert.match(s.calls.join(), /a thread finished$/);
+  s.complete("NO_REPLY");
+  await s.tick();
+  assert.match(s.calls.at(-1)!, /you there\?/);
+  s.complete("yep");
+  await s.tick();
+  s.compact(true);
+  s.brain.enqueue("event", "secret", "a report");
+  await s.pass(10);
+  assert.equal(s.chat.sent.at(-1)!.channel, "private");
+  assert.equal(s.chat.sent.length, 3);
+});
+
+test("a cleared session doesn't get memory for a compaction from before it", async () => {
+  const s = setup();
+  await s.boot();
+  s.compaction.at = Date.now() - 1;
+  s.store.set("brain.startedAt", "0");
+  s.store.set("brain.needsFresh", "1");
+  s.brain.enqueue("message", "private", "morning", "m1");
+  await s.tick();
+  s.complete("ready");
+  await s.tick();
+  assert.ok(s.calls.includes("send:morning"));
+});
+
+test("fresh waits for a compaction too", async () => {
+  const s = setup();
+  await s.boot();
+  s.store.set("brain.needsFresh", "1");
+  s.compact(true);
+  s.brain.enqueue("message", "private", "morning", "m1");
+  await s.tick();
+  assert.deepEqual(s.calls, []);
+  s.compact(false);
+  await s.tick();
+  assert.match(s.calls.join(), /^fresh:/);
+});
+
+test("without a timer the context is never cleared by itself", async () => {
+  const s = setup();
+  await s.boot();
+  await s.tick(72 * 3_600_000);
+  await s.tick();
+  assert.deepEqual(s.calls, []);
+});
+
+test("with a timer, idle sessions are cleared after that time", async () => {
+  const s = setup({ rotateHours: 24 });
   await s.boot();
   await s.tick(25 * 3_600_000);
   await s.tick();

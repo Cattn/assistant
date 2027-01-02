@@ -274,7 +274,7 @@ export class Leads {
         continue;
       }
       if (before !== undefined) continue;
-      store.setWatchKey(thread.threadId, `${runId}:idle`);
+      if (!thread.beforeCompact) store.setWatchKey(thread.threadId, `${runId}:idle`);
       told.push(`${oneLine(thread.title, 100)} (${thread.threadId})`);
     }
     if (told.length) this.tell(lead.id, [
@@ -284,16 +284,22 @@ export class Leads {
     ].join("\n"));
   }
 
-  private bootstrap(id: string): string {
-    const { store, config } = this.deps;
-    const lead = store.lead(id)!;
-    const notes = join(config.leadsDir, "notes", `${id}.md`);
-    const recent = store.history(leadPlace(id), 30);
+  private basics(id: string): string {
+    const lead = this.deps.store.lead(id)!;
+    const notes = join(this.deps.config.leadsDir, "notes", `${id}.md`);
     return [
-      "you lead one job. your rules are in AGENTS.md in this folder, read it first if it isn't already loaded.",
       `the job is called "${lead.title}". your limits right now: ${describeLimits(lead)}. your notes go in ${notes}.`,
       this.deps.shared(),
       existsSync(notes) ? `<notes>\n${readFileSync(notes, "utf8").trim()}\n</notes>` : "",
+    ].filter(Boolean).join("\n\n");
+  }
+
+  private bootstrap(id: string): string {
+    const { store, config } = this.deps;
+    const recent = store.history(leadPlace(id), 30);
+    return [
+      "you lead one job. your rules are in AGENTS.md in this folder, read it first if it isn't already loaded.",
+      this.basics(id),
       recent.length > 1 ? `<recent_chat>\n${transcript(recent, (entry) => speaker(entry, config.ownerId))}\n</recent_chat>` : "",
       "nothing to do yet. finish with NO_REPLY, the job follows.",
     ].filter(Boolean).join("\n\n");
@@ -327,6 +333,7 @@ export class Leads {
       },
       pickModel: async () => ({ use: "default", urgent: false, reason: "picked for this job" }),
       bootstrap: () => this.bootstrap(lead.id),
+      memory: () => this.basics(lead.id),
       afterTurn: (completed) => this.finishClosing(lead.id, completed),
       log: (line) => log(`Lead ${lead.id}: ${line}`),
     });
