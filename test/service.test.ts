@@ -27,7 +27,7 @@ test("the unit doesn't point at paths that go away", linuxOnly, () => {
   assert.equal(pickNode(process.execPath, tempDir()), process.execPath);
 });
 
-test("t3 is found on PATH when its home has no command", linuxOnly, () => {
+test("t3 comes from the running version, then its home, then PATH", linuxOnly, () => {
   const [home, bin] = [tempDir(), tempDir()];
   writeFileSync(join(bin, "t3"), "#!/bin/sh\n", { mode: 0o755 });
   const path = process.env.PATH;
@@ -37,6 +37,13 @@ test("t3 is found on PATH when its home has no command", linuxOnly, () => {
     mkdirSync(join(home, "bin"));
     writeFileSync(join(home, "bin", "t3"), "");
     assert.equal(cliPath(home), join(home, "bin", "t3"));
+    mkdirSync(join(home, "userdata"));
+    writeFileSync(join(home, "userdata", "server-runtime.json"), JSON.stringify({ serverVersion: "0.2.0-nightly.1" }));
+    assert.equal(cliPath(home), join(home, "bin", "t3"));
+    const installed = join(home, "runtime", "versions", "0.2.0-nightly.1");
+    mkdirSync(installed, { recursive: true });
+    writeFileSync(join(installed, "t3"), "");
+    assert.equal(cliPath(home), join(installed, "t3"));
   } finally {
     process.env.PATH = path;
   }

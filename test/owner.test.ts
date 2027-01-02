@@ -1223,3 +1223,17 @@ test("an early answer that can't be posted is logged and doesn't stop the next o
   await s.tick();
   assert.deepEqual(s.posts(), [["private", "second answer", "m2"]]);
 });
+
+test("a backlog too long for one T3 message goes out in parts, in order and without losing any", async () => {
+  const s = setup();
+  await s.boot();
+  for (let index = 0; index < 30; index++) s.brain.enqueue("event", "private", `<${index}>${"x".repeat(8_000)}`);
+  for (let round = 0; round < 3; round++) {
+    await s.tick();
+    s.complete("NO_REPLY");
+  }
+  const sends = s.calls.filter((call) => call.startsWith("send:"));
+  assert.equal(sends.length, 3);
+  assert.ok(sends.every((call) => call.length < 120_000));
+  assert.deepEqual(sends.join("").match(/<\d+>/g), Array.from({ length: 30 }, (_, index) => `<${index}>`));
+});

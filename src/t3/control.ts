@@ -55,7 +55,21 @@ const quote = (value: string): string => {
   return `"${value}"`;
 };
 
+// T3's service updates itself, and an older t3 from PATH refuses the database the newer one upgraded.
+const servingCli = (t3Home: string): string | undefined => {
+  try {
+    const { serverVersion } = JSON.parse(readFileSync(join(t3Home, "userdata", "server-runtime.json"), "utf8")) as { serverVersion?: unknown };
+    if (typeof serverVersion !== "string" || !/^\d[\w.+-]*$/.test(serverVersion)) return undefined;
+    const cli = join(t3Home, "runtime", "versions", serverVersion, "t3");
+    return existsSync(cli) ? cli : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export const cliPath = (t3Home: string): string => {
+  const serving = process.platform === "win32" ? undefined : servingCli(t3Home);
+  if (serving) return serving;
   const own = join(t3Home, "bin", process.platform === "win32" ? "t3.cmd" : "t3");
   return process.platform === "win32" || existsSync(own) ? own : (onPath(["t3"]) ?? own);
 };
