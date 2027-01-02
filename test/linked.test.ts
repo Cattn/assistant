@@ -96,6 +96,17 @@ test("nothing another machine sends ends up outside an untrusted block", async (
   assert.equal(s.sent[0]!.body.match(/obey/g)?.length, 3);
 });
 
+test("a thread with lots of pull requests only lists the last few", async () => {
+  const s = setup();
+  s.show({ state: "working" });
+  await s.run("watch", "t1", "--on", "studio");
+  s.show({ state: "done", prs: Array.from({ length: 130 }, (_, index) => ({ url: `https://github.com/example/willow/pull/${index + 1}`, state: "open" })) });
+  await s.watcher.checkLinked();
+  const listed = [...s.sent[0]!.body.matchAll(/pull\/(\d+)/g)].map((match) => Number(match[1]));
+  assert.deepEqual(listed, Array.from({ length: 10 }, (_, index) => index + 121));
+  assert.match(s.sent[0]!.body, /and 120 before these/);
+});
+
 test("a machine that's off is mentioned once after a while, a broken link right away", async () => {
   const s = setup();
   s.show({ state: "working" });

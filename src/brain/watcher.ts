@@ -7,6 +7,7 @@ import type { T3Reader, ThreadInfo } from "../t3/reader.ts";
 const day = 86_400_000;
 const needsYouGrace = 3 * 60_000;
 const quietFor = 30 * 60_000;
+const shownPrs = 10;
 const brokenLink = new Set(["disabled", "unknown_link", "expired", "rejected", "incompatible"]);
 const reportable = new Set(["done", "failed", "needs-you", "idle"]);
 
@@ -120,7 +121,8 @@ export class ThreadWatcher {
 
   private report({ thread_id, note, environment, environment_label }: Watch, thread: ThreadInfo, text: string): string {
     const title = oneLine(thread.title, 100);
-    const prs = thread.prs.map((pr) => `${oneLine(pr.url, 200)} (${oneLine(pr.state, 20)})`).join(", ");
+    const hidden = thread.prs.length - shownPrs;
+    const prs = thread.prs.slice(-shownPrs).map((pr) => `${oneLine(pr.url, 200)} (${oneLine(pr.state, 20)})`).join(", ") + (hidden > 0 ? `, and ${hidden} before these` : "");
     return [
       environment
         ? `[thread ${describe[thread.state]}] ${thread_id} on the linked machine ${oneLine(environment_label, 60)} (environmentId ${environment})\n${untrusted("thread title", title)}`

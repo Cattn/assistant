@@ -22,6 +22,8 @@ const modelCheckEvery = 10 * 60_000;
 const modelSwitchIdle = 10 * 60_000;
 const resumeGrace = 10 * 60_000;
 const compactPatience = 5 * 60_000;
+// T3 refuses messages over 120,000 characters. The rest is room for hints and the notes around a batch.
+const longestSend = 100_000;
 const wrapUp = [
   "[housekeeping] this thread's context is about to be cleared.",
   "save anything you'd need afterwards that isn't already in memory/ (follow the memory rules in AGENTS.md), then finish with NO_REPLY.",
@@ -97,6 +99,12 @@ export interface OwnerBrainDeps {
 const samePath = (a: string, b: string): boolean => {
   const clean = (value: string): string => value.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
   return clean(a) === clean(b);
+};
+
+const fitting = (items: InboxItem[], room: number): InboxItem[] => {
+  let used = 0;
+  const end = items.findIndex((item) => (used += item.body.length + 2) > room);
+  return end < 0 ? items : items.slice(0, Math.max(1, end));
 };
 
 export class OwnerBrain {
@@ -385,10 +393,11 @@ export class OwnerBrain {
     if (active && activeTurn?.target !== undefined && activeTurn.target !== first.target) return;
 
     const ids = settled.map((item) => item.id);
-    const batch = this.deps.store.pendingInbox().filter((item) => ids.includes(item.id));
-    if (!batch.length) return;
+    const waiting = this.deps.store.pendingInbox().filter((item) => ids.includes(item.id));
+    if (!waiting.length) return;
     const again = this.memoryAgain(threadId);
-    for (const id of ids) this.sending.add(id);
+    const batch = fitting(waiting, longestSend - again.text.length);
+    for (const item of batch) this.sending.add(item.id);
     let receipt: SendReceipt;
     try {
       const left = this.deps.store.get("brain.left") ? `${leftNote}\n\n` : "";
