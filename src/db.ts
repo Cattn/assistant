@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { SpentCall } from "./decide/spend.ts";
 
 export type Channel = "private" | "public" | "secret";
 export type LeadPlace = `lead:${string}`;
@@ -15,6 +16,7 @@ export const leadOf = (place: Target): string | null => (place.startsWith("lead:
 
 export const relayAuthor = "guest-relay";
 export const talkMessages = 100;
+const screenedKept = 30 * 86_400_000;
 
 export interface StoredMessage {
   id: string;
@@ -108,6 +110,16 @@ export interface Lead {
 
 export type BrainStore = Pick<Store, "get" | "set" | "enqueue" | "pendingInbox" | "markDelivered" | "addTurn" | "turns" | "endTurn">;
 
+export interface Screened {
+  id: number;
+  kind: "blocked" | "flagged";
+  user_id: string;
+  name: string;
+  body: string;
+  why: string;
+  created_at: number;
+}
+
 export interface Talk {
   id: number;
   user_id: string;
@@ -194,6 +206,9 @@ export class Store {
         repeat INTEGER NOT NULL, expires_at INTEGER NOT NULL, paused INTEGER NOT NULL, failures INTEGER NOT NULL,
         last_output TEXT NOT NULL, next_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS spent_calls (
+        id TEXT PRIMARY KEY, at INTEGER NOT NULL, project TEXT NOT NULL, model TEXT NOT NULL, tokens INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS watches (
         thread_id TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', last_key TEXT NOT NULL DEFAULT '',
         target TEXT NOT NULL DEFAULT 'private', environment TEXT NOT NULL DEFAULT '', environment_label TEXT NOT NULL DEFAULT ''
@@ -201,6 +216,11 @@ export class Store {
       CREATE TABLE IF NOT EXISTS leads (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, model TEXT NOT NULL, agents INTEGER NOT NULL, time_ms INTEGER NOT NULL,
         ends_at INTEGER NOT NULL, accounts TEXT NOT NULL, limits_at INTEGER NOT NULL, closed INTEGER NOT NULL, created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS kept_from_guest (message_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS screened (
+        id INTEGER PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL,
+        body TEXT NOT NULL, why TEXT NOT NULL, created_at INTEGER NOT NULL
       );
     `);
     const columns = this.rows<{ name: string }>("PRAGMA table_info(messages)");
@@ -462,6 +482,49 @@ export class Store {
 
   dropInbox(id: number): void {
     this.run("DELETE FROM inbox WHERE id = ?", id);
+  }
+
+  saveScreened(entry: Omit<Screened, "id" | "created_at">, now = Date.now()): number {
+    this.run("DELETE FROM screened WHERE created_at < ?", now - screenedKept);
+    return this.run("INSERT INTO screened (kind, user_id, name, body, why, created_at) VALUES (?, ?, ?, ?, ?, ?)", entry.kind, entry.user_id, entry.name, entry.body, entry.why, now);
+  }
+
+  keepFromGuest(messageIds: string[]): void {
+    for (const id of messageIds) this.run("INSERT OR IGNORE INTO kept_from_guest VALUES (?)", id);
+  }
+
+  isKeptFromGuest(messageId: string): boolean {
+    return this.row("SELECT 1 FROM kept_from_guest WHERE message_id = ?", messageId) !== undefined;
+  }
+
+  screened(limit: number): Screened[] {
+    return this.rows("SELECT * FROM screened ORDER BY id DESC LIMIT ?", limit);
+  }
+
+  screenedEntry(id: number): Screened | undefined {
+    return this.row("SELECT * FROM screened WHERE id = ?", id);
+  }
+
+  addSpentCall(call: SpentCall): void {
+    this.run("INSERT INTO spent_calls (id, at, project, model, tokens) VALUES (?, ?, ?, ?, ?)", call.id, call.at, call.project, call.model, call.tokens);
+  }
+
+  spentModels(): string[] {
+    return this.rows<{ model: string }>("SELECT DISTINCT model FROM spent_calls ORDER BY model").map((row) => row.model);
+  }
+
+  spentCalls(model: string, limit: number): SpentCall[] {
+    return this.rows("SELECT id, at, project, model, tokens FROM spent_calls WHERE model = ? ORDER BY at, id LIMIT ?", model, limit);
+  }
+
+  dropSpentCalls(ids: string[]): void {
+    this.transaction(() => {
+      for (const id of ids) this.run("DELETE FROM spent_calls WHERE id = ?", id);
+    });
+  }
+
+  dropSpentCallsBefore(at: number): void {
+    this.run("DELETE FROM spent_calls WHERE at < ?", at);
   }
 
   markDelivered(ids: number[]): void {

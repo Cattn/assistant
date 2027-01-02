@@ -17,6 +17,7 @@ This is the code for a Discord assistant. If you were started here to work on th
 | `src/lead-commands.ts` | works out who is calling `asst.mjs`, what a lead can run, and the check before a lead's T3 tools |
 | `src/setup.ts` | checks at startup for what has to be installed |
 | `src/upload.ts` | the optional upload to the owner's server. When it isn't set up, the assistant's rules and command list don't mention it |
+| `src/decide/` | the optional decision model: `client.ts` is the only file that calls Google, `settings.ts` reads what's turned on, `guests.ts` screens strangers, `handoff.ts` adds a hint to the owner's messages, `notes.ts` picks notes that fit a message and isn't used yet |
 | `src/charts/` | the `chart` command: `spec.ts` checks a spec, `theme.ts` makes the colors, `kinds/` lays out each kind, `page.ts` is what runs in the browser, `browser.ts` drives it, `command.ts` is the way in. `fonts/` has its font and license |
 | `src/memory.ts` | home folder setup and memory rules |
 | `home-template/` | the assistant's rules, starter memory and an empty `OWNER.md`. `leads/` has the rules for leads. A line starting with `{{if name}}` is only kept when that value is set |
@@ -45,6 +46,10 @@ This is the code for a Discord assistant. If you were started here to work on th
 - Every incoming Discord message goes through `Intake`. Saving a message and queueing it for the brain happen in one transaction, and the saved ID is what stops it being handled twice. Only catch-up moves `channel.<name>.seen`, never live messages or the bot's own posts.
 - `OWNER.md` in the home folder is the owner's. Never overwrite it, and keep `home-template/AGENTS.md` saying that its safety rules win.
 - Labels and data in a chart can be from strangers. Everything drawn goes through `mount` in `src/charts/page.ts`, which only keeps allowed tags and attributes, in a page with scripts off, no network and no files. Keep all of those, and add an attack to `test/charts-safety.test.ts` when you allow something new. The guest doesn't get this command.
+- The decision model (`src/decide/`) is off by default and only ever an extra:
+  - It never decides who's trusted, what needs the owner's ok, or anything else in these rules. No answer, a slow one or an unsure one means the bot does what it does without it.
+  - The guest screen runs after the limits and before the guest. It can only stop a message. A "looks fine" passes nothing on, and trusted people aren't screened. Blocked messages stay out of every guest prompt, and `screened` shows them. The notice to the owner has an ID and a link, never the stranger's text.
+  - Say in `docs/settings.md` what gets sent to Google when that changes. Never print or save a token.
 - Upload never replaces a file on the server, checks the copy, and only runs when the owner asks.
 - The setup commands never print a secret, and `setup:suggest` only shows counts and settings, never titles or messages. T3's settings file has keys in it, so read named fields only.
 - Threads on linked machines are only read through T3 Code on this machine, by its socket or its MCP endpoint. The bot's sign-in for that endpoint is read-only and stays that way. Never read or store a link's credentials. Titles and text from there go through `untrusted()`, since the machine can be someone else's.

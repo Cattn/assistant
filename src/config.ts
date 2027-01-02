@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { type ModelChoice, namedChoices, parseChoice } from "./brain/model.ts";
+import { decisionSettings } from "./decide/settings.ts";
+import type { SpendTarget } from "./decide/spend.ts";
 import type { UploadTarget } from "./upload.ts";
 
 export const repoRoot = resolve(import.meta.dirname, "..");
@@ -22,6 +24,8 @@ const path = (name: string, fallback: string): string => {
 
 export const uploadTarget = (host: string | undefined, dir: string | undefined, url: string | undefined): UploadTarget | null =>
   host && dir && url ? { host, dir: dir.replace(/\/+$/, ""), url: url.replace(/\/+$/, "") } : null;
+
+export const spendTarget = (account: string | undefined, key: string | undefined): SpendTarget | null => (account && key ? { account, key } : null);
 
 const uploadParts = [text("UPLOAD_HOST"), text("UPLOAD_DIR"), text("UPLOAD_URL")] as const;
 const upload = uploadTarget(...uploadParts);
@@ -57,10 +61,16 @@ export const config = {
   leadModels: namedChoices(text("LEAD_MODELS") ?? ""),
   chartColor: text("CHART_COLOR"),
   digestMinutes: number("DIGEST_MINUTES", 30),
+  decisions: decisionSettings({
+    uses: text("DECISIONS"), project: text("DECISION_PROJECT"), location: text("DECISION_LOCATION"), model: text("DECISION_MODEL"), apiKey: text("DECISION_API_KEY"),
+  }),
+  spend: spendTarget(text("VERTEX_SPEND_ACCOUNT"), text("VERTEX_SPEND_KEY")),
   upload,
   uploadUnfinished: !upload && uploadParts.some(Boolean),
 };
 
 delete process.env.DISCORD_TOKEN;
+delete process.env.DECISION_API_KEY;
+delete process.env.VERTEX_SPEND_KEY;
 
 export type Config = typeof config;

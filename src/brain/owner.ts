@@ -90,6 +90,7 @@ export interface OwnerBrainDeps {
   bootstrap: () => string;
   memory: () => string;
   afterTurn: (completed: boolean) => Promise<void>;
+  hint?: (item: InboxItem) => string | null;
   log: (message: string) => void;
 }
 
@@ -455,7 +456,7 @@ export class OwnerBrain {
   }
 
   private compose(batch: InboxItem[], target: Target): string {
-    const parts = batch.map((item) => item.body);
+    const parts = batch.map((item) => [item.body, this.deps.hint?.(item)].filter(Boolean).join("\n"));
     if (batch.length > 1 && batch.every((item) => item.kind === "talk")) parts.push(`(these ${batch.length} came in together. handle them as one conversation, with one public answer per person)`);
     else if (batch.length > 1 && target !== "none") parts.push(`(these ${batch.length} came in together. answer in one final message, and leave out whatever isn't worth posting)`);
     if (target === "public") parts.push("(this is the public channel. your final message gets posted there and everyone can read it)");

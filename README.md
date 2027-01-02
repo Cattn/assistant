@@ -54,7 +54,7 @@ Waiting doesn't use any of your Claude usage. The brain wakes up when you write,
 ## Docs
 
 - [Using it](docs/using-it.md): channels, commands, other people, watchers, limits
-- [Settings](docs/settings.md): every setting, models, usage, upload
+- [Settings](docs/settings.md): every setting, models, usage, the optional decision model, upload
 - [Charts](docs/charts.md): the kinds it can draw, and how a spec looks
 - [Compatibility](docs/compatibility.md): T3 Code versions, macOS and Linux
 - [Setup guide for agents](docs/agent-setup.md)

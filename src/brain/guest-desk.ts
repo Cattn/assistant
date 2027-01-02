@@ -20,6 +20,7 @@ export interface GuestDeskDeps {
   chat: Pick<Chat, "send" | "react" | "typing" | "saveImages">;
   ask: (run: GuestRun) => Promise<string>;
   toBrain: (person: Person, talk: Talk, arrivals: PersonArrival[]) => void;
+  screen?: (person: Person, messages: StoredMessage[]) => Promise<{ reply: string | null } | null>;
   log: (message: string) => void;
   pauseMs?: number;
 }
@@ -107,6 +108,16 @@ export class GuestDesk {
     chat.typing("public");
     const typing = setInterval(() => chat.typing("public"), 8_000);
     try {
+      const blocked = person.tier === "trusted" ? null : await this.deps.screen?.(person, messages).catch((error) => {
+        this.deps.log(`Couldn't screen a guest message: ${errorText(error)}`);
+        return null;
+      });
+      if (abort.signal.aborted) return;
+      if (blocked) {
+        this.running.delete(abort);
+        if (blocked.reply) await chat.send("public", { text: blocked.reply, replyTo: message.id }, "guest");
+        return;
+      }
       const text = await this.deps.ask({ person, messages, images, missed, signal: abort.signal });
       if (abort.signal.aborted) return;
       this.running.delete(abort);

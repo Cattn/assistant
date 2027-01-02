@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Config } from "./config.ts";
+import type { HelperModel } from "./decide/handoff.ts";
 import { type Channel, leadOf, type Store } from "./db.ts";
 import type { Chat } from "./discord/chat.ts";
 import { type CustomWatchers, stateFile } from "./brain/watchers.ts";
@@ -29,7 +30,7 @@ export interface CommandInput {
 }
 
 export interface CommandDeps {
-  config: Pick<Config, "homeDir" | "t3Home" | "ownerId" | "upload"> & Partial<Pick<Config, "chartColor">>;
+  config: Pick<Config, "homeDir" | "t3Home" | "ownerId" | "upload"> & Partial<Pick<Config, "chartColor" | "decisions">>;
   store: Store;
   chat: Chat;
   reader: Pick<T3Reader, "threads" | "projects" | "thread" | "searchUserMessages">;
@@ -42,6 +43,7 @@ export interface CommandDeps {
   usage: () => Promise<string>;
   watchers: Pick<CustomWatchers, "add" | "remove" | "resume" | "describe">;
   takeOver: (userId: string) => Promise<number>;
+  chooseModel?: (brief: string) => Promise<HelperModel>;
 }
 
 const talkDefault = "15m";
@@ -116,7 +118,12 @@ files and media
 
 const uploadUsage = "\n  upload FILE [--name NAME]         put a file on the owner's server and print its public link. only when they ask for it";
 
-export const usageText = (upload: boolean): string => baseUsage + (upload ? uploadUsage : "");
+const screenUsage = "\n  screened [ID]                     public messages that were blocked or flagged before the guest agent, or one of them in full";
+
+const handoffUsage = "\n  model TEXT|-                      ask the decision model whether a helper brief fits sonnet or opus";
+
+export const usageText = (upload: boolean, screen = false, handoff = false): string =>
+  baseUsage + (upload ? uploadUsage : "") + (screen ? screenUsage : "") + (handoff ? handoffUsage : "");
 
 const options = {
   channel: { type: "string" },
@@ -171,7 +178,9 @@ const messageId = (value: string | undefined): string => {
 
 export const runCommand = async (deps: CommandDeps, input: CommandInput): Promise<string> => {
   const [name, ...rest] = input.argv;
-  if (!name || name === "help" || name === "--help") return usageText(Boolean(deps.config.upload));
+  const showScreen = Boolean(deps.config.decisions?.uses.includes("guests"));
+  const showHandoff = Boolean(deps.config.decisions?.uses.includes("handoff"));
+  if (!name || name === "help" || name === "--help") return usageText(Boolean(deps.config.upload), showScreen, showHandoff);
   const { values, positionals } = parseArgs({ args: rest, options, allowPositionals: true });
   const { store, chat, reader, memory, config } = deps;
   const body = (from = 0): string => {
@@ -349,6 +358,20 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
       await chat.askTrust({ userId: id, reason: oneLine(body(1), 300) });
       return "asked. it only changes if they press the button";
     }
+    case "screened": {
+      if (positionals.length) {
+        const entry = store.screenedEntry(Number(positionals[0]));
+        if (!entry) throw new Error("Nothing with that id.");
+        return `${entry.kind} · ${clock(entry.created_at)} · user id ${entry.user_id} · ${entry.why}\n${untrusted("public message", `${entry.name}\n${entry.body}`)}`;
+      }
+      const text = store.screened(40).map((entry) => `${entry.id} · ${entry.kind} · ${clock(entry.created_at)} · user id ${entry.user_id} · ${entry.why} · ${oneLine(entry.name, 60)}: ${oneLine(entry.body, 100)}`).join("\n");
+      return text ? untrusted("screened public messages", text) : "nothing";
+    }
+    case "model": {
+      if (!deps.chooseModel) return "opus";
+      const text = positionals.length === 1 && positionals[0] === "-" ? input.stdin : positionals.join(" ");
+      return text.trim() ? deps.chooseModel(text) : "opus";
+    }
     case "tweet":
       return readTwitter({ target: need(positionals[0], "tweet link or @handle"), limit: count(values.limit, 20, 100), saveTo: values.files ? config.homeDir : null });
     case "journal":
@@ -373,6 +396,6 @@ export const runCommand = async (deps: CommandDeps, input: CommandInput): Promis
       return makeChart({ home: config.homeDir, t3Home: config.t3Home, color: config.chartColor }, { path: target === "-" ? null : file(target), stdin: input.stdin, theme: values.theme, light: values.light ?? false });
     }
     default:
-      throw new Error(`Unknown command "${name}".\n\n${usageText(Boolean(config.upload))}`);
+      throw new Error(`Unknown command "${name}".\n\n${usageText(Boolean(config.upload), showScreen, showHandoff)}`);
   }
 };

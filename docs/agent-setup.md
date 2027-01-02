@@ -160,6 +160,7 @@ Say that these have good defaults, and ask if they want to go through them or sk
 - **`BRAIN_ROTATE_HOURS`**: how often it clears its context, after saving what matters. Off by default, because T3 Code can keep it small by itself, see [Context size](settings.md#context-size). Use 24 if they don't want to turn that on.
 - **`DIGEST_MINUTES`**: how often it looks at the threads they started themselves.
 - **`USAGE_HUB`**: only if they have more than one.
+- **[Decision model](settings.md#decision-model)**: only if they have a Google Cloud project with billing or a paid Gemini API key. It screens strangers' messages and gives the assistant hints about which jobs to hand off. The steps are in the link. Tell them [what gets sent to Google](settings.md#what-gets-sent-to-google) before they say yes. An API key goes the same way as the bot's token, with `secret DECISION_API_KEY`, never in the chat.
 - **[Upload](settings.md#upload)**: only if they have their own Linux server with a website, and want links to big files.
 
 Run `check` at the end, and show them what's set.

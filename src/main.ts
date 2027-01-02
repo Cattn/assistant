@@ -14,6 +14,11 @@ import { CustomWatchers } from "./brain/watchers.ts";
 import { ThreadWatcher } from "./brain/watcher.ts";
 import { describeTalks } from "./commands.ts";
 import { config, repoRoot } from "./config.ts";
+import { DecisionClient } from "./decide/client.ts";
+import { GuestScreen } from "./decide/guests.ts";
+import { chooseHelperModel, HandoffHints } from "./decide/handoff.ts";
+import type { DecisionUse } from "./decide/settings.ts";
+import { SpendReporter } from "./decide/spend.ts";
 import { leadOf, type Person, type Place, Store, type Talk } from "./db.ts";
 import { Gateway } from "./discord/gateway.ts";
 import type { PersonArrival } from "./discord/intake.ts";
@@ -30,6 +35,7 @@ import { checkSetup } from "./setup.ts";
 import { t3Warnings } from "./t3/compat.ts";
 import { Machines } from "./t3/machines.ts";
 import { MoveBack } from "./t3/move-back.ts";
+import { usageHubUrl } from "./t3/settings.ts";
 import { everywhere, threadOverview } from "./threads.ts";
 
 const fail = (message: string, retry = false): never => {
@@ -63,9 +69,10 @@ const checkT3 = (): void => {
 };
 checkT3();
 const memory = new Memory(config.homeDir, () => store.watchers().map((watcher) => watcher.command));
+const decides = (use: DecisionUse): boolean => config.decisions.uses.includes(use);
 const scaffold = async (): Promise<void> => {
   const leads = store.get("channel.assistants") ? "on" : "";
-  const values = { owner: config.ownerName, ownerId: config.ownerId, cli: join(repoRoot, "src", "cli.ts"), upload: config.upload ? "on" : "", leads };
+  const values = { owner: config.ownerName, ownerId: config.ownerId, cli: join(repoRoot, "src", "cli.ts"), upload: config.upload ? "on" : "", leads, screen: decides("guests") ? "on" : "", hints: decides("handoff") ? "on" : "" };
   await memory.scaffold(values);
   if (leads) scaffoldLeads(config.leadsDir, values);
 };
@@ -94,10 +101,16 @@ const overview = async (machine: string): Promise<string> => {
   return everywhere(reader.threads(since), reader.projects(), linked, view);
 };
 
+const spend = config.spend && config.decisions.project && !config.decisions.apiKey
+  ? new SpendReporter({ target: config.spend, project: config.decisions.project, model: config.decisions.model, store, hubUrl: () => usageHubUrl(config.t3Home, config.brain.usageHub), log })
+  : null;
+const decider = new DecisionClient({ settings: config.decisions, log, ...(spend ? { used: (tokens) => spend.used(tokens) } : {}) });
+const hints = decides("handoff") ? new HandoffHints({ decider, store, ownerId: config.ownerId }) : null;
+
 const gateway = new Gateway({
   config,
   store,
-  secrets: [token],
+  secrets: [token, config.decisions.apiKey ?? "", config.spend?.key ?? ""].filter(Boolean),
   threadTitle: (id) => {
     try {
       return reader.thread(id)?.title ?? null;
@@ -109,7 +122,8 @@ const gateway = new Gateway({
   events: {
     owner: (channel, arrivals, missed) => {
       if (leadOf(channel) && !leads.arrived(channel, arrivals)) return;
-      ownerMessages.arrived(channel, arrivals, missed);
+      const items = ownerMessages.arrived(channel, arrivals, missed);
+      if (hints && !missed && !leadOf(channel)) for (const [index, itemId] of items.entries()) void hints.look(itemId, channel, [arrivals[index]!.message]).catch((error) => log(`Couldn't add a hint: ${errorText(error)}`));
     },
     postDeleted: (id) => void leads.deleted(id).catch((error) => log(`Couldn't stop a deleted job: ${errorText(error)}`)),
     ownerEdit: (edit) => {
@@ -163,6 +177,7 @@ const brain = new OwnerBrain({
     ].filter(Boolean).join("\n\n");
   },
   memory: () => memory.context(),
+  ...(hints ? { hint: (item) => hints.for(item) } : {}),
   afterTurn: async () => {
     const issues = memory.lint();
     const summary = issues.join("\n");
@@ -198,12 +213,17 @@ const guestDeps: GuestDeps = {
   log,
 };
 
+const guestScreen = decides("guests")
+  ? new GuestScreen({ decider, store, link: (id) => gateway.link(id), tellOwner: (text) => gateway.send(store.noticeChannel(), { text }, "guest"), log })
+  : null;
+
 const guests = new GuestDesk({
   config,
   store,
   chat: gateway,
   ask: ({ person, messages, images, missed, signal }) => askGuest(guestDeps, person, messages.at(-1)!, images, missed, messages, signal),
   toBrain: personToBrain,
+  ...(guestScreen ? { screen: (person, messages) => guestScreen.check(person, messages) } : {}),
   log,
 });
 
@@ -226,6 +246,7 @@ const api = await startApi(config.dataDir, config.apiPort, (input) => routeComma
   usage: usageText,
   watchers,
   takeOver: (userId) => guests.takeOver(userId),
+  ...(decides("handoff") ? { chooseModel: (brief: string) => chooseHelperModel(decider, brief) } : {}),
 } }, input)).catch((error) => fail(`Couldn't open the local API on port ${config.apiPort}: ${errorText(error)}`, true));
 
 try {
@@ -297,6 +318,7 @@ const timers = [
   }),
   every(60_000, "T3 check", checkT3),
   every(60_000, "Usage status", () => usageStatus.tick()),
+  ...(spend ? [every(60_000, "Decision spend", () => spend.tick())] : []),
   every(6 * 3_600_000, "Cleanup", () => {
     memory.prune();
     pruneFolders(config.leadsDir);

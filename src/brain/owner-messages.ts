@@ -24,13 +24,12 @@ export class OwnerMessages {
     return ownerMessage(store, ownerId, message, files, failed);
   }
 
-  arrived(channel: Place, arrivals: OwnerArrival[], missed: boolean): void {
-    for (const group of missed ? [arrivals] : arrivals.map((arrival) => [arrival])) {
+  arrived(channel: Place, arrivals: OwnerArrival[], missed: boolean): number[] {
+    return (missed ? [arrivals] : arrivals.map((arrival) => [arrival])).map((group) =>
       this.deps.store.lane(channel).enqueue({
         kind: "message", target: channel, body: this.write(group, missed), replyTo: group.at(-1)!.message.id,
         source: { type: "messages", missed, arrivals: group.map(({ message, files, failed }) => ({ id: message.id, files, failed })) },
-      });
-    }
+      }));
   }
 
   edited({ before, after, recent }: OwnerEdit): void {

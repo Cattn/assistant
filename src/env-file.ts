@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { namedChoices, parseChoice } from "./brain/model.ts";
 import { sourceColor } from "./charts/presets.ts";
+import { checkDecisionSetting } from "./decide/settings.ts";
 
-export const secretNames = new Set(["DISCORD_TOKEN"]);
+export const secretNames = new Set(["DISCORD_TOKEN", "DECISION_API_KEY", "VERTEX_SPEND_KEY"]);
 
 const numbers = new Set([
   "API_PORT", "BRAIN_SPARE_WHEN_BEHIND", "BRAIN_ROTATE_HOURS", "BRAIN_ROTATE_IDLE_MINUTES", "BRAIN_STUCK_MINUTES",
@@ -31,6 +32,7 @@ const check = (name: string, value: string): void => {
   if (name === "BRAIN_DEFAULT" || name === "BRAIN_SPARE") parseChoice(value);
   if (name === "LEAD_MODELS") namedChoices(value);
   if (name === "CHART_COLOR") sourceColor(value);
+  checkDecisionSetting(name, value);
 };
 
 export const saveSetting = (folder: string, name: string, value: string): void => {

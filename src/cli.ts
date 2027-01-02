@@ -27,7 +27,7 @@ const ask = async (argv: string[], stdin = ""): Promise<string> => {
 
 const argv = process.argv.slice(2);
 if (!argv.length || argv[0] === "help" || argv[0] === "--help") {
-  console.log(process.env.ASSISTANT_LEAD ? leadUsage : usageText(config.upload !== null));
+  console.log(process.env.ASSISTANT_LEAD ? leadUsage : usageText(config.upload !== null, config.decisions.uses.includes("guests"), config.decisions.uses.includes("handoff")));
 } else if (argv[0] === "upload" && config.upload) {
   try {
     if (process.env.T3CODE_THREAD_ID || process.env.ASSISTANT_LEAD) await ask(["may-upload"]);

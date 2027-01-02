@@ -182,7 +182,7 @@ export const guestPrompt = (deps: Pick<GuestDeps, "store" | "ownerId" | "botId">
     return `${escapeTags(entry.author_name)}, id ${entry.author_id}, ${role}`;
   };
   const shown = (entry: StoredMessage, max: number): string => escapeTags(truncate(entry.body, entry.author_id === deps.botId() && entry.sender === "brain" ? brainPostLimit : max));
-  const recent = store.history("public", 20 + earlier.length, missed.length ? undefined : message.created_at).filter((entry) => !waiting.has(entry.id));
+  const recent = store.history("public", 20 + earlier.length, missed.length ? undefined : message.created_at).filter((entry) => !waiting.has(entry.id) && !store.isKeptFromGuest(entry.id));
   const names = store.personNames(person.user_id).filter((name) => name !== person.display_name && name !== person.username);
   const notes = store.notes(person.user_id);
   const reply = message.reply_to ? store.message(message.reply_to) : undefined;
@@ -199,7 +199,7 @@ export const guestPrompt = (deps: Pick<GuestDeps, "store" | "ownerId" | "botId">
     missed.length ? `(${missed.length === 1 ? "one message" : `${missed.length} messages`} below came in while the bot was offline, and it's ${clock(Date.now())} now. answer everything in one short reply. if it was already answered or the moment has passed, answer with exactly NO_REPLY.)` : "",
     `<their_message id="${message.id}" sent="${clock(message.created_at)}">`,
     ...earlier.map((entry) => `(sent ${clock(entry.created_at)}) ${escapeTags(truncate(entry.body, 1_000))}`),
-    reply?.channel === "public" ? `(replying to ${label(reply)}: "${shown(reply, 300)}")` : "",
+    reply?.channel === "public" && !store.isKeptFromGuest(reply.id) ? `(replying to ${label(reply)}: "${shown(reply, 300)}")` : "",
     escapeTags(truncate(message.body, 4_000)),
     "</their_message>",
   ].filter(Boolean).join("\n");

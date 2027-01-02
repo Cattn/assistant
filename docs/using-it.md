@@ -74,6 +74,8 @@ The guest agent has no shell, files, web or T3, only the few tools in `src/brain
 
 A passed on message is posted in secret, or in private if there's no secret channel. If the person is trusted, the brain gets it too. It can answer in public from things that are already public, and asks you before using anything private or running anything. You don't need to use Discord's reply to answer.
 
+Optional: a [decision model](settings.md#decision-model) can keep clear attacks and spam away from the guest agent. It only adds a check. You're told what it blocked, and can ask the assistant what was screened.
+
 | Limit per hour | Per person | Together |
 |---|---|---|
 | trusted people | 20 | 40 |

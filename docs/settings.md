@@ -106,6 +106,65 @@ If a turn shows no activity for `BRAIN_STUCK_MINUTES`, the bot stops it and has 
 
 Keep it well over 10, since one command can take that long.
 
+## Decision model
+
+Optional, and off by default. Gemini Decision 2 is a small Google model that doesn't write text. It only answers yes or no or picks from a list, and says how sure it is. The bot can use it for two things:
+
+- **`guests`**: checks a public message from someone who isn't trusted before the guest agent gets it. Clear attacks, tries to get private info, and spam are blocked. The sender gets a short neutral answer. You get a link to the message in secret, or in private if there's no secret channel, up to 10 an hour. Ask the assistant what was screened to see all of it from the last 30 days.
+  - Later guest answers don't see blocked messages either. Text over about 24,000 characters at once is blocked without a check.
+  - It's only an extra check. Some attacks get through, and the guest's other limits stay as they are. Images aren't checked.
+- **`handoff`**: adds a one-line guess to your message for the assistant: quick, something for a thread that's already on it, or a longer job to hand off. The assistant can ignore it, and there's no guess when the model isn't sure. Also enables `node asst.mjs model -` so the assistant can check whether a helper brief fits Sonnet or needs Opus; any doubt or error returns Opus.
+
+If the model is unsure, fails, or takes over 4 seconds, the bot carries on without it.
+
+### Turning it on
+
+You need one of these two:
+
+- **A Google Cloud project** with billing. Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install), then run these with your project's ID:
+
+  ```
+  gcloud auth application-default login
+  gcloud services enable aiplatform.googleapis.com --project my-project-123
+  node scripts/setup.ts set DECISION_PROJECT my-project-123
+  ```
+
+  If it isn't your own project, your account needs the roles Agent Platform User and Service Usage Consumer on it.
+- **A Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey). Put it in a text file, run this, then delete the file:
+
+  ```
+  node scripts/setup.ts secret DECISION_API_KEY FILE
+  ```
+
+Then pick what it's used for, and restart the bot:
+
+```
+node scripts/setup.ts set DECISIONS all
+```
+
+`npm run setup:check` says if something is missing or wrong. The bot also starts without it, and writes the reason in its log.
+
+| Setting | Default | |
+|---|---|---|
+| `DECISIONS` | | `all`, or `guests` or `handoff`. Empty is off |
+| `DECISION_PROJECT` | | the Google Cloud project ID |
+| `DECISION_API_KEY` | | the Gemini API key. If both are set, the key is used |
+| `DECISION_LOCATION` | `global` | `global`, `us` or `eu`, only with a project |
+| `DECISION_MODEL` | `gemini-decision-2` | |
+
+### What gets sent to Google
+
+Only for what you turned on:
+
+- `guests`: the text of public messages from people who aren't trusted, without their name or ID.
+- `handoff`: your message, the one before it in that channel, the one you reply to, and what kinds of files are attached (not the files), plus the helper brief (up to 6,000 characters) when the assistant runs `model`. **This includes your secret channel.**
+
+With a Cloud project, Google says it doesn't log prompts for this. With a key on the **free tier, Google uses what you send to improve its products**, so use a paid one. The model is a preview, and Google can still change it.
+
+### What it costs
+
+Google charges $0.10 per million input tokens, and a bit more in `us` and `eu`. A normal message is about 500 tokens, so 1,000 checks are about 5 cents. Check [Google's prices](https://cloud.google.com/vertex-ai/generative-ai/pricing), they can change.
+
 ## Upload
 
 Off by default. With it, you can ask for a file that's too big for Discord to be copied to your own Linux server over ssh, and get a public link back. Set all three to turn it on:
